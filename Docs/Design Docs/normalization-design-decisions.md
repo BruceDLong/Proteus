@@ -5723,7 +5723,7 @@ binary-bearing documents without emitting the payload as terminal commands.
 
 ## Disjoint whole-coset experiment (2026-11-28)
 
-The standalone [singlet tester](../../theory/infTester.py) explores ordered
+The standalone [singlet tester](../../theory/infonTester/infTester.py) explores ordered
 binary decompositions. Its additive rule allocates complete parent value
 cycles to two nonempty children. Each child keeps the parent's frame order
 and all value edges between its assigned singlets, including the closing
@@ -5744,3 +5744,9 @@ Both experiments use the same ghost rule. Place each selected identity at
 its earliest forward occurrence in the desired frame order. Count one move
 for each singlet lifted, retaining both parent positions in the log. A whole
 coset allocation already has the desired frame order and needs zero moves.
+
+The [local explorer](../../theory/infonTester/explorer.py) invokes the CLI on
+each run and indexes its JSON lines in a temporary SQLite database. Parent
+searches and split navigation retrieve slices of that run so a large sweep
+does not require loading every case into the browser. The cycle diagrams use
+the identities, frame order, and child membership emitted by Python.

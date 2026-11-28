@@ -1,0 +1,61 @@
+"""Exercise the local explorer API with the actual tester and a temporary database."""
+from http.server import ThreadingHTTPServer
+import json
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from explorer import Handler, HERE, Runs
+
+
+class ExplorerTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.runs = Runs(directory.name)
+        self.addCleanup(self.server.runs.close)
+        self.addCleanup(self.server.server_close)
+        Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def request(self, path, **params):
+        with urlopen(self.base + path + "?" + urlencode(params)) as response:
+            return response.read()
+
+    def run_range(self, operation, start, end):
+        options = {"operation": operation, "start": start, "end": end, "ghosts": False}
+        request = Request(self.base + "/api/run", data=json.dumps(options).encode(),
+                          headers={"Content-Type": "application/json"})
+        with urlopen(request) as response:
+            run = json.load(response)["id"]
+        self.server.runs.worker.join(timeout=10)
+        self.assertEqual(json.loads(self.request("/api/status"))["status"], "complete")
+        return run
+
+    def test_ordered_splits_and_export_match_cli(self):
+        run = self.run_range("additiveDecompose", 6, 6)
+        parents = json.loads(self.request("/api/parents", run=run, q="*6+2"))
+        self.assertEqual(parents["parents"], [{"infon": "*6+2", "count": 2}])
+        for offset, expected in enumerate(([0, 2, 4], [1, 3, 5])):
+            row = json.loads(self.request("/api/case", run=run, parent="*6+2", offset=offset))
+            self.assertEqual(row["left"]["frame"], expected)
+        cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additiveDecompose",
+                                       "--start-size", "6", "--end-size", "6"])
+        self.assertEqual(self.request("/api/export", run=run), cli)
+
+    def test_filtered_offsets_use_only_matching_cases(self):
+        run = self.run_range("multiplicativeDecompose", 6, 8)
+        for parent, status in (("*6+3", "incorrect"), ("*8+3", "invalid")):
+            row = json.loads(self.request("/api/case", run=run, parent=parent, filter=status))
+            self.assertEqual(row["left"]["status"], status)
+            self.assertEqual(row["right"]["status"], "correct")
+
+
+if __name__ == "__main__":
+    unittest.main()

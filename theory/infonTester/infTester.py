@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Inspect one structural decomposition per JSON line, followed by a summary.
 
-    python3 theory/infTester.py additiveDecompose --start-size 3 --end-size 16
-    python3 theory/infTester.py multiplicativeDecompose --end-size 12 --ghosts
+    python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
+    python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Additive splits list zero-based parent cycle indices.
 Multiplicative splits give the sizes of the two phase-zero sections.

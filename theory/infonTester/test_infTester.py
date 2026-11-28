@@ -1,4 +1,4 @@
-"""Hand-traceable checks for the singlet tester. Run with python3 theory/test_infTester.py."""
+"""Hand-traceable checks. Run with python3 theory/infonTester/test_infTester.py."""
 
 import unittest
 
