@@ -5720,3 +5720,27 @@ and bypass world bootstrap. A bare closer or a checksum at the current
 end of a live chunk needs a delimiter or EOF to determine its boundary.
 Interactive summaries and bounded previews allow a terminal to display
 binary-bearing documents without emitting the payload as terminal commands.
+
+## Disjoint whole-coset experiment (2026-11-28)
+
+The standalone [singlet tester](../../theory/infTester.py) explores ordered
+binary decompositions. Its additive rule allocates complete parent value
+cycles to two nonempty children. Each child keeps the parent's frame order
+and all value edges between its assigned singlets, including the closing
+edge of each cycle. This lets either result be checked independently against
+its assigned identities. For `*12+8` the four cycles admit fourteen ordered
+allocations. Three cycles on the left give `*9+6` and the fourth gives
+`*3+2`. A parent with one cycle has no such split.
+
+The shared-first prefix alternative belongs to the earlier additive experiment
+and the D129 language decision. The present experiment tests the disjoint
+whole-coset hypothesis specifically. It preserves cycle closures explicitly
+because zero and one can have the same flattened traversal.
+
+The multiplicative control uses the phase-zero divisor prefix and quotient
+stride from `theory/infonExper.dog`. Projecting actual parent successor links
+onto the rows and columns of the factor frame supplies the child cycle slots.
+Both experiments use the same ghost rule. Place each selected identity at
+its earliest forward occurrence in the desired frame order. Count one move
+for each singlet lifted, retaining both parent positions in the log. A whole
+coset allocation already has the desired frame order and needs zero moves.

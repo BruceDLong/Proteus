@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Inspect one structural decomposition per JSON line, followed by a summary.
+
+    python3 theory/infTester.py additiveDecompose --start-size 3 --end-size 16
+    python3 theory/infTester.py multiplicativeDecompose --end-size 12 --ghosts
+
+Sizes are inclusive. Additive splits list zero-based parent cycle indices.
+Multiplicative splits give the sizes of the two phase-zero sections.
+Frame and cycle entries are singlet labels local to the test's parent. Each
+cycle closes back to its first entry. A ghost move counts one singlet placed
+at a later occurrence in the repeated parent frame, however many turns away.
+"""
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+
+import additive_decompose
+import multiplicative_decompose
+from infon_model import Infon, make_frame
+
+
+OPERATIONS = {
+    "additiveDecompose": additive_decompose,
+    "multiplicativeDecompose": multiplicative_decompose,
+}
+
+
+@dataclass
+class Stats:
+    correct: int = 0
+    incorrect: int = 0
+    invalid: int = 0
+    tests_needing_ghosts: int = 0
+    ghost_operations_needed: int = 0
+    ghost_operations_applied: int = 0
+
+    def record(self, status, moves, apply_ghosts):
+        if status == "correct":
+            self.correct += 1
+        elif status == "incorrect":
+            self.incorrect += 1
+        else:
+            self.invalid += 1
+        if moves:
+            self.tests_needing_ghosts += 1
+            self.ghost_operations_needed += len(moves)
+            if apply_ghosts:
+                self.ghost_operations_applied += len(moves)
+
+
+def describe(infon):
+    return {
+        "infon": infon.stringify(),
+        "frame": [s.label for s in infon.frame],
+        "cycles": [[s.label for s in cycle] for cycle in infon.cycles],
+    }
+
+
+def run_tests(operation, start_size, end_size, apply_ghosts=False):
+    """Yield records as each case finishes, including structurally invalid results."""
+    if not 1 <= start_size <= end_size:
+        raise ValueError("require 1 <= start size <= end size")
+    rules = OPERATIONS[operation]
+    stats = {"left": Stats(), "right": Stats()}
+    total = parents_without_splits = 0
+    for size in range(start_size, end_size + 1):
+        frame = make_frame(size)
+        for value in range(size):
+            parent = Infon.from_size_value(size, value, frame)
+            parent_record = describe(parent)
+            before = total
+            for split in rules.splits(parent):
+                total += 1
+                record = {"type": "test", "test": total, "operation": operation,
+                          "ghosts": apply_ghosts, "parent": parent_record, "split": split}
+                left, right = rules.decompose(parent, split, apply_ghosts)
+                for side, projection in (("left", left), ("right", right)):
+                    child = projection.infon
+                    if not child.isValid():
+                        status = "invalid"
+                    elif rules.matches(parent, split, side, child):
+                        status = "correct"
+                    else:
+                        status = "incorrect"
+                    moves = projection.moves_needed
+                    stats[side].record(status, moves, apply_ghosts)
+                    record[side] = {
+                        **describe(child), "status": status,
+                        "ghost_moves_needed": [
+                            {"singlet": m.singlet.label, "from": m.source, "to": m.target}
+                            for m in moves
+                        ],
+                    }
+                yield record
+            if total == before:
+                parents_without_splits += 1
+    yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
+           "start_size": start_size, "end_size": end_size, "total_tests": total,
+           "parents_without_splits": parents_without_splits,
+           "left": asdict(stats["left"]), "right": asdict(stats["right"])}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("operation", choices=OPERATIONS)
+    parser.add_argument("--start-size", type=int, default=1)
+    parser.add_argument("--end-size", type=int, required=True)
+    parser.add_argument("--ghosts", action=argparse.BooleanOptionalAction, default=False,
+                        help="apply the reported forward ghost moves (default: off)")
+    args = parser.parse_args()
+    if not 1 <= args.start_size <= args.end_size:
+        parser.error("require 1 <= start size <= end size")
+    for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts):
+        print(json.dumps(record))
+
+
+if __name__ == "__main__":
+    main()
