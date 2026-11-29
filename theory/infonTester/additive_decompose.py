@@ -3,6 +3,7 @@
 from itertools import combinations
 
 from infon_ghosts import project_child
+from prefix_sections import check_sum
 
 
 def splits(parent):

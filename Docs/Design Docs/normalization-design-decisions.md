@@ -5822,3 +5822,21 @@ For `*4+2` cut after three singlets, the valid inherited left child reads
 two and the singleton reads zero. The new mode keeps both. For `*8+3` cut
 in half, both inherited children are invalid. Each repair yields `*4+2`,
 and the sum check records the mismatch.
+
+### Project both children from the parent
+
+`additiveConcatProjectBoth` applies the original left-child method to both
+parts of each concatenated cut. Each section starts its parent-frame turn
+at its first selected singlet and projects the parent's successor links onto
+its own slots. This includes sections whose inherited structures already
+read correctly. Ghosts off shows the inherited views and the planned moves.
+With ghosts on, both children use their projected closures and frame order.
+
+For `*8+3` split in half, each child reads `*4+1`, so the sum is one below
+the parent. The projection rounds down independently on each side. If the
+parent has size `n`, reading `v` and left size `k`, the two projected readings
+sum to `v` exactly when `k*v` is divisible by `n`. Otherwise they sum to
+`v-1`. This relationship gives an independent check on the recorded results.
+The explorer's **Correct sums** metric counts pairs whose two completed
+readings add to the parent, for both the full run and the subset without
+a `*1+0` child.

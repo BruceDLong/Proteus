@@ -3,6 +3,7 @@
 import unittest
 
 import additive_concat_decompose as concat
+import additive_concat_project as concat_project
 import additive_concat_repair as concat_repair
 import additive_decompose as additive
 import additive_prefix_decompose as prefix
@@ -171,6 +172,32 @@ class SingletTests(unittest.TestCase):
             self.assertEqual(before.moves_needed, after.moves_needed)
             self.assertEqual([(m.source, m.target) for m in after.moves_needed], moves)
         self.assertEqual(concat_repair.check_sum(parent, repaired[0].infon, repaired[1].infon)["status"], "incorrect")
+
+    def test_project_both_changes_valid_closures_without_moving_singlets(self):
+        parent = Infon.from_size_value(4, 1, make_frame(4))
+        split = {"left": 2, "right": 2}
+        raw = concat_project.decompose(parent, split, False)
+        projected = concat_project.decompose(parent, split, True)
+        for before, after in zip(raw, projected):
+            a, b = before.infon.frame
+            self.assertEqual(before.infon.cycles, ((a, b),))
+            self.assertEqual(after.infon.frame, (a, b))
+            self.assertEqual(after.infon.cycles, ((a,), (b,)))
+            self.assertEqual(after.moves_needed, ())
+
+    def test_project_both_anchors_the_suffix_and_counts_correct_sums(self):
+        parent = Infon.from_size_value(8, 3, make_frame(8))
+        left, right = concat_project.decompose(parent, {"left": 4, "right": 4}, True)
+        self.assertEqual(left.infon.getValue(), 1)
+        e, f, g, h = parent.traversal()[4:]
+        self.assertEqual(right.infon.frame, (e, f, g, h))
+        self.assertEqual(right.infon.cycles, ((e, f, g, h),))
+        move, = right.moves_needed
+        self.assertEqual((move.singlet, move.source, move.target), (h, 5, 13))
+        *_, summary = run_tests("additiveConcatProjectBoth", 6, 6, True)
+        self.assertEqual(summary["sum_checks"], {"correct": 9, "incorrect": 21, "invalid": 0})
+        self.assertEqual(summary["without_singleton_children"]["sum_checks"],
+                         {"correct": 7, "incorrect": 11, "invalid": 0})
 
     def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
         parent = Infon.from_size_value(5, 2, make_frame(5))

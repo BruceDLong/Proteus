@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const number = value => value.toLocaleString();
 const sides = ["left", "right"];
-const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid"];
+const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid", "additiveConcatProjectBoth"];
 const capitalize = word => word[0].toUpperCase() + word.slice(1);
 let run = null;
 let parent = null;
@@ -69,10 +69,8 @@ function renderStatsRow(prefix, summary, count) {
   const sums = summary?.sum_checks;
   cell("sum-summary").hidden = !sums;
   if (sums) {
-    cell("sum-summary").replaceChildren(element("strong", "Child sums"),
-      element("span", number(sums.correct) + " match"),
-      element("span", number(sums.incorrect) + " mismatch"),
-      element("span", number(sums.invalid) + " unreadable"));
+    cell("correct-sums").textContent = number(sums.correct);
+    cell("sum-other").textContent = "Incorrect " + number(sums.incorrect) + " · Unreadable " + number(sums.invalid);
   }
   for (const side of sides) {
     const stats = summary?.[side];
@@ -95,7 +93,7 @@ function updateOverview() {
   $("cancel").hidden = !busy;
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
-  $("sum-filter").hidden = run.operation !== "additivePrefixDecompose" && !concatOperations.includes(run.operation);
+  $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   const filtered = summary?.without_singleton_children;

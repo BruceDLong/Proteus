@@ -21,28 +21,31 @@ def inherited_child(parent, selected, parent_frame):
     return Infon(frame, place_traversal(selected, links).cycles)
 
 
-def prefix_slot_links(parent, child_size):
-    """Read one actual parent edge at each prefix slot, on a shared fine grid."""
-    parent_size = len(parent.frame)
-    rank = {s: i for i, s in enumerate(parent.frame)}
-    successors = parent.successors()
+def projected_slot_links(frame, successors, child_size):
+    """Read one actual parent edge at each child slot, on a shared fine grid."""
+    parent_size = len(frame)
+    rank = {s: i for i, s in enumerate(frame)}
     links = {}
     # Split one turn into parent_size * child_size ticks. A parent slot
     # spans child_size ticks, and a child slot spans parent_size ticks.
     for slot in range(child_size):
         source, offset = divmod(slot * parent_size, child_size)
-        destination = successors[parent.frame[source]]
+        destination = successors[frame[source]]
         landing_tick = rank[destination] * child_size + offset
         links[slot] = landing_tick // parent_size
     return links
 
 
-def repair_if_invalid(parent, selected, apply_ghosts):
-    """Keep a valid inherited child. Plan forward moves only for an invalid one."""
-    # One inherited turn starts at this child's first selected singlet.
+def inherited_section(parent, selected):
+    """Start this child's turn at its first selected singlet in the parent frame."""
     start = parent.frame.index(selected[0])
     frame = parent.frame[start:] + parent.frame[:start]
-    inherited = inherited_child(parent, selected, frame)
+    return start, frame, inherited_child(parent, selected, frame)
+
+
+def repair_if_invalid(parent, selected, apply_ghosts):
+    """Keep a valid inherited child. Plan forward moves only for an invalid one."""
+    start, frame, inherited = inherited_section(parent, selected)
     if inherited.isValid():
         return Projection(inherited, ())
 
@@ -55,13 +58,17 @@ def repair_if_invalid(parent, selected, apply_ghosts):
     return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start)
 
 
+def project_from_parent(parent, selected, apply_ghosts):
+    """Original left-child rule. Project even when the inherited reading is valid."""
+    start, frame, inherited = inherited_section(parent, selected)
+    links = projected_slot_links(frame, parent.successors(), len(selected))
+    plan = place_traversal(selected, links)
+    cycles = plan.cycles if apply_ghosts else inherited.cycles
+    return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start)
+
+
 def project_sections(parent, prefix, suffix, apply_ghosts):
-    # The earlier experiment projects the prefix even when its inherited
-    # reading is valid. This can change its closures without moving a singlet.
-    left = inherited_child(parent, prefix, parent.frame)
-    left_plan = place_traversal(prefix, prefix_slot_links(parent, len(prefix)))
-    cycles = left_plan.cycles if apply_ghosts else left.cycles
-    return (project_child(parent.frame, cycles, left_plan.frame, apply_ghosts),
+    return (project_from_parent(parent, prefix, apply_ghosts),
             repair_if_invalid(parent, suffix, apply_ghosts))
 
 

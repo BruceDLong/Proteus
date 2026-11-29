@@ -5,11 +5,13 @@
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatRepairInvalid --end-size 24 --ghosts
+    python3 theory/infonTester/infTester.py additiveConcatProjectBoth --end-size 24 --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
 Shared-first splits count the first singlet in both children. Concatenated
-splits count every singlet in exactly one child. Both report a sum check.
+splits count every singlet in exactly one child. All additive modes report
+how many child pairs read back to the parent value in sum_checks.correct.
 Multiplicative splits give the sizes of the two phase-zero sections.
 Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
@@ -23,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 import json
 
 import additive_concat_decompose
+import additive_concat_project
 import additive_concat_repair
 import additive_decompose
 import additive_prefix_decompose
@@ -35,6 +38,7 @@ OPERATIONS = {
     "additivePrefixDecompose": additive_prefix_decompose,
     "additiveConcatDecompose": additive_concat_decompose,
     "additiveConcatRepairInvalid": additive_concat_repair,
+    "additiveConcatProjectBoth": additive_concat_project,
     "multiplicativeDecompose": multiplicative_decompose,
 }
 
