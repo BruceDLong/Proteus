@@ -89,9 +89,8 @@ function updateOverview() {
     $(side + "-other").textContent = "Incorrect " + (stats ? number(stats.incorrect) : "—") +
                                     " · Invalid " + (stats ? number(stats.invalid) : "—");
   }
-  const moves = sides.map(side => summary?.[side].ghost_operations_needed);
-  $("moves").textContent = summary ? number(moves[0] + moves[1]) : "—";
-  $("move-sides").textContent = "Left " + (summary ? number(moves[0]) : "—") + " · Right " + (summary ? number(moves[1]) : "—");
+  $("ghost-cases").textContent = summary?.tests_needing_ghosts != null ? number(summary.tests_needing_ghosts) : "—";
+  $("moves").textContent = summary ? number(summary.left.ghost_operations_needed + summary.right.ghost_operations_needed) : "—";
   $("stats").hidden = !summary;
   $("export").hidden = !summary;
   if (summary) {

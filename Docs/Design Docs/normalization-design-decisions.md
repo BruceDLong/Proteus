@@ -5744,6 +5744,9 @@ Both experiments use the same ghost rule. Place each selected identity at
 its earliest forward occurrence in the desired frame order. Count one move
 for each singlet lifted, retaining both parent positions in the log. A whole
 coset allocation already has the desired frame order and needs zero moves.
+The run overview counts each split once if either child needs a move. It
+shows the total planned singlet moves separately, so a split with moves on
+both sides contributes one case and can contribute several moves.
 
 The [local explorer](../../theory/infonTester/explorer.py) invokes the CLI on
 each run and indexes its JSON lines in a temporary SQLite database. Parent

@@ -13,6 +13,7 @@ Multiplicative splits give the sizes of the two phase-zero sections.
 Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
 at a later occurrence in the repeated parent frame, however many turns away.
+The summary counts a case once when either child needs one or more moves.
 """
 
 import argparse
@@ -74,6 +75,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
     stats = {"left": Stats(), "right": Stats()}
     sum_checks = {"correct": 0, "incorrect": 0, "invalid": 0}
     total = parents_without_splits = 0
+    tests_needing_ghosts = 0
     for size in range(start_size, end_size + 1):
         frame = make_frame(size)
         for value in range(size):
@@ -85,6 +87,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                 record = {"type": "test", "test": total, "operation": operation,
                           "ghosts": apply_ghosts, "parent": parent_record, "split": split}
                 left, right = rules.decompose(parent, split, apply_ghosts)
+                if left.moves_needed or right.moves_needed:
+                    tests_needing_ghosts += 1
                 for side, projection in (("left", left), ("right", right)):
                     child = projection.infon
                     if not child.isValid():
@@ -115,6 +119,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                "left": asdict(stats["left"]), "right": asdict(stats["right"])}
     if check_sum is not None:
         summary["sum_checks"] = sum_checks
+    summary["tests_needing_ghosts"] = tests_needing_ghosts
     yield summary
 
 

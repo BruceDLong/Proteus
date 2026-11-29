@@ -167,6 +167,7 @@ class SingletTests(unittest.TestCase):
     def test_summary_includes_unsplittable_parents_and_independent_side_status(self):
         singleton, = run_tests("additiveDecompose", 1, 1)
         self.assertEqual((singleton["total_tests"], singleton["parents_without_splits"]), (0, 1))
+        self.assertEqual(singleton["tests_needing_ghosts"], 0)
         for ghosts in (False, True):
             *cases, summary = run_tests("multiplicativeDecompose", 6, 8, ghosts)
             for side in ("left", "right"):
@@ -180,6 +181,15 @@ class SingletTests(unittest.TestCase):
             if not ghosts:
                 self.assertGreater(summary["left"]["incorrect"], 0)
                 self.assertGreater(summary["left"]["invalid"], 0)
+
+    def test_ghost_cases_count_a_split_once_even_when_both_children_move(self):
+        for ghosts in (False, True):
+            *cases, summary = run_tests("additiveConcatDecompose", 8, 8, ghosts)
+            moved = [row for row in cases if row["left"]["ghost_moves_needed"] or row["right"]["ghost_moves_needed"]]
+            self.assertEqual(summary["tests_needing_ghosts"], len(moved))
+            example = next(row for row in moved if row["parent"]["infon"] == "*8+3" and row["split"]["left"] == 4)
+            self.assertEqual(len(example["left"]["ghost_moves_needed"]), 1)
+            self.assertEqual(len(example["right"]["ghost_moves_needed"]), 2)
 
 
 if __name__ == "__main__":
