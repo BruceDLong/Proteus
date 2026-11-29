@@ -5907,3 +5907,20 @@ retried. Ghosts off previews the same plan and shows the inherited children.
 Move counts describe the final selected plans. For case 102 in the repair-invalid
 run, keeping the right reading of three would require the size-two left child
 to read two. The trigger therefore selects the right child.
+
+### Count crossings in the original parent frame
+
+The `parent-frame-crossings` strategy follows each selected singlet's outgoing
+parent edge, including the closing edge of its parent cycle. An edge crosses
+the boundary when its target precedes its source in the original parent frame.
+The child uses one slot of rotation per crossing and the existing forward
+ghost planner places its singlets. Both children use the same parent origin,
+including when the suffix starts elsewhere. The strategy uses only parent
+links, frame order and membership in the selected section.
+
+For case 102 the right sources supply four crossings, giving `*5+4`, and the
+left sources supply one, giving `*2+1`. For concatenated cuts each crossing
+belongs to exactly one child. If every edge assigned to a child crosses,
+its rotation is a full turn and reads zero. Across sizes 1–24 with the
+strategy always applied to both children, 3,780 of 4,600 sums matched.
+Excluding cuts with a `*1+0` child, 3,482 of 4,004 matched.

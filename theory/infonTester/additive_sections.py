@@ -7,7 +7,7 @@ from prefix_sections import check_sum, matches_first_return, plan_section, sum_d
 
 CLOSURES = ("section", "first-return")
 TRIGGERS = ("always", "invalid", "never", "wrong-sum")
-STRATEGIES = ("parent-projection", "wrap-count")
+STRATEGIES = ("parent-projection", "wrap-count", "parent-frame-crossings")
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@ import additive_decompose as additive
 import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
-from infTester import OPERATIONS, run_tests
+from infTester import OPERATIONS, configured_operation, run_tests
 from prefix_sections import sum_diagnosis
 
 prefix = OPERATIONS["additivePrefixDecompose"]
@@ -289,6 +289,29 @@ class SingletTests(unittest.TestCase):
             self.assertIsNone(right.infon.getValue())
             self.assertEqual(first_return.check_sum(parent, left.infon, right.infon)["status"], "invalid")
             self.assertEqual(right.moves_needed, ())
+
+    def test_parent_frame_crossings_case_102_uses_original_edges_and_frame_slots(self):
+        # Labels run backwards to make a comparison of labels give the wrong count.
+        frame = tuple(reversed(make_frame(7)))
+        a, b, c, d, e, f, g = frame
+        parent = Infon.from_size_value(7, 5, frame)  # a → f | d → b → g → e → c → a
+        rules = configured_operation("additiveConcatDecompose", trigger="always", strategy="parent-frame-crossings")
+        left, right = rules.decompose(parent, {"left": 2, "right": 5}, True)
+        self.assertEqual(left.infon.getValue(), 1)
+        self.assertEqual(right.infon.frame, (d, c, e, g, b))
+        self.assertEqual(right.infon.cycles, ((d, b, g, e, c),))
+        self.assertEqual(right.infon.getValue(), 4)
+        self.assertEqual([(m.singlet, m.source, m.target) for m in right.moves_needed],
+                         [(e, 4, 11), (g, 6, 13), (b, 8, 15)])
+
+    def test_parent_frame_crossings_full_turn_reads_zero(self):
+        frame = make_frame(6)
+        parent = Infon.from_size_value(6, 4, frame)  # (0 4 2) (1 5 3)
+        rules = configured_operation("additiveConcatDecompose", trigger="always", strategy="parent-frame-crossings")
+        left, right = rules.decompose(parent, {"left": 4, "right": 2}, True)
+        # Both suffix edges cross: 5 → 3 and the closing edge 3 → 1.
+        self.assertEqual(right.infon.cycles, ((frame[5],), (frame[3],)))
+        self.assertEqual((left.infon.getValue(), right.infon.getValue()), (2, 0))
 
     def test_trigger_and_strategy_can_vary_independently(self):
         # Both inherited halves of *8+3 are invalid. Holding the trigger

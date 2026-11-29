@@ -76,6 +76,13 @@ def plan_section(parent, selected, closure, trigger, strategy):
 
     if strategy == "parent-projection":
         links = projected_slot_links(turn, parent.successors(), len(selected))
+    elif strategy == "parent-frame-crossings":
+        # Both children use the original parent frame boundary. Assign each
+        # parent edge to its source, even when its target is in the other child.
+        rank = {s: i for i, s in enumerate(parent.frame)}
+        successors = parent.successors()
+        crossings = sum(rank[successors[source]] < rank[source] for source in selected)
+        links = rotated_slots(len(selected), crossings)
     else:  # wrap-count
         rank = {s: i for i, s in enumerate(frame)}
         # Include the return edge from the last selected singlet to the first.

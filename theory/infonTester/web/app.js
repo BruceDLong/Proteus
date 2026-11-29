@@ -42,7 +42,8 @@ function buildRuleControls() {
   const choices = {
     trigger: {always: "Always", invalid: "Only if child is invalid",
               "wrong-sum": "Wrong sum and this child must change", never: "Never"},
-    strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps"}
+    strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps",
+               "parent-frame-crossings": "Count parent-frame crossings"}
   };
   for (const side of sides) {
     for (const [key, items] of Object.entries(choices)) {
