@@ -3,6 +3,7 @@
 import unittest
 
 import additive_decompose as additive
+import additive_prefix_decompose as prefix
 import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
@@ -65,6 +66,56 @@ class SingletTests(unittest.TestCase):
             self.assertEqual((move.source, move.target), (1, size + 1))
             self.assertEqual(raw.infon.cycles, lifted.infon.cycles)
             self.assertIs(lifted.infon.frame[-1], p.frame[1])
+
+    def test_prefix_shares_only_origin_and_includes_both_singleton_endpoints(self):
+        for size, value in ((1, 0), (4, 0), (6, 2), (7, 5)):
+            # Arbitrary labels ensure only frame position and identity affect the result.
+            frame = tuple(Singlet(47 - i) for i in range(size))
+            parent = Infon.from_size_value(size, value, frame)
+            splits = list(prefix.splits(parent))
+            self.assertEqual([s["left"] for s in splits], list(range(1, size + 1)))
+            for split in splits:
+                k = split["left"]
+                for ghosts in (False, True):
+                    left, right = (p.infon for p in prefix.decompose(parent, split, ghosts))
+                    self.assertEqual(left.traversal(), parent.traversal()[:k])
+                    self.assertEqual(right.traversal(), (frame[0],) + parent.traversal()[k:])
+                    self.assertEqual(set(left.frame) & set(right.frame), {frame[0]})
+                    if k in (1, size):
+                        singleton, full = (left, right) if k == 1 else (right, left)
+                        self.assertEqual(singleton.cycles, ((frame[0],),))
+                        self.assertEqual(full, parent)
+                    if value == 0:
+                        self.assertEqual((left.getValue(), right.getValue()), (0, 0))
+
+    def test_prefix_ghost_can_change_closures_with_no_moves(self):
+        parent = Infon.from_size_value(4, 1, make_frame(4))
+        split = {"left": 2, "right": 3}
+        raw, right = prefix.decompose(parent, split, False)
+        lifted, other = prefix.decompose(parent, split, True)
+        a, b = raw.infon.frame
+        self.assertEqual(raw.infon.cycles, ((a, b),))
+        self.assertEqual(lifted.infon.cycles, ((a,), (b,)))
+        self.assertEqual(raw.infon.frame, lifted.infon.frame)
+        self.assertEqual(raw.moves_needed, ())
+        self.assertEqual(other, right)
+        self.assertEqual(prefix.check_sum(parent, raw.infon, right.infon)["status"], "incorrect")
+        self.assertEqual(prefix.check_sum(parent, lifted.infon, right.infon)["status"], "correct")
+
+    def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
+        parent = Infon.from_size_value(5, 2, make_frame(5))
+        split = {"left": 2, "right": 4}
+        _, raw = prefix.decompose(parent, split, False)
+        left, repaired = prefix.decompose(parent, split, True)
+        a, b, _, d, e = parent.frame
+        self.assertIsNone(raw.infon.getValue())
+        self.assertEqual(repaired.infon.frame, (a, b, e, d))
+        self.assertEqual(repaired.infon.cycles, ((a, e), (b, d)))
+        move, = repaired.moves_needed
+        self.assertEqual(raw.moves_needed, repaired.moves_needed)
+        self.assertEqual((move.singlet, move.source, move.target), (d, 3, 8))
+        self.assertEqual(prefix.check_sum(parent, left.infon, repaired.infon),
+                         {"left": 0, "right": 2, "parent": 2, "status": "correct"})
 
     def test_ghosts_count_one_move_per_identity_even_across_multiple_turns(self):
         a, b, c, d = make_frame(4)

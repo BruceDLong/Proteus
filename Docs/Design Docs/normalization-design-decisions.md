@@ -5756,3 +5756,28 @@ boundaries stay visible in the value row, and each closing edge returns to
 the cycle's first entry without adding a slot. Selecting a parent-local
 singlet label traces that identity across both rows of all three infons.
 Local slot numbers can differ between views, especially after a ghost move.
+
+## Shared-first prefix experiment (2026-11-28)
+
+The tester also exposes D129's shared-first selection as
+`additivePrefixDecompose`. For each prefix length from one through the
+parent size, the left child takes that prefix of the parent's value traversal.
+The right child takes the very same first singlet followed by the unselected
+suffix. Both singleton endpoints are included. Each child receives its own
+cycle closures. With ghosts off, its frame keeps the selected singlets in
+parent frame order. An inconsistent traversal remains visible as `INVALID`.
+
+Ghosts follow the [prefix table experiment](../../theory/SingletMapping/proteus_singlet_lab/infon_additive_prefix_table.py)
+with parent-step inference for the left child and the shared-first B0 rule
+for the right. The left child projects each parent value edge at a child slot
+origin onto the child frame. The right child keeps a valid inherited view.
+For an invalid one, the number of frame wraps on its closed traversal
+determines its slot links. Both reuse the tester's forward ghost placement.
+Changing prefix closures can change its reading with zero singlets moved.
+
+Each child verdict checks its structure and traversal identities. A separate
+sum verdict compares the two completed child readings with the parent reading.
+For `*4+1` and a prefix of two, the inherited children read one each. With
+ghosts on, the same left singlets form two self-links and read zero.
+This distinction keeps a failed additive hypothesis observable even when
+both children are individually valid.

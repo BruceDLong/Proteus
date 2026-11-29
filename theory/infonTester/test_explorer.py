@@ -56,6 +56,23 @@ class ExplorerTests(unittest.TestCase):
             self.assertEqual(row["left"]["status"], status)
             self.assertEqual(row["right"]["status"], "correct")
 
+    def test_shared_prefix_sum_filter_and_export(self):
+        run = self.run_range("additivePrefixDecompose", 5, 5)
+        cases = [json.loads(line) for line in self.request("/api/export", run=run).splitlines()]
+        summary = cases.pop()
+        self.assertEqual(summary["total_tests"], 25)
+        for status, count in summary["sum_checks"].items():
+            self.assertGreater(count, 0)
+            self.assertEqual(count, sum(row["sum_check"]["status"] == status for row in cases))
+        parent = "*5+1"
+        failures = [r for r in cases if r["parent"]["infon"] == parent
+                    and r["sum_check"]["status"] == "incorrect"]
+        query = dict(run=run, filter="sum_mismatch")
+        parents = json.loads(self.request("/api/parents", q=parent, **query))
+        self.assertEqual(parents["parents"], [{"infon": parent, "count": len(failures)}])
+        for i, expected in enumerate(failures):
+            self.assertEqual(json.loads(self.request("/api/case", parent=parent, offset=i, **query)), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,21 @@ def walk_cycles(frame, successors):
     return tuple(cycles)
 
 
+def place_traversal(selected, slot_links):
+    """Fill a walk of linked frame slots with the selected parent singlets."""
+    frame = [None] * len(selected)
+    cycles = []
+    items = iter(selected)
+    for slot_cycle in walk_cycles(range(len(frame)), slot_links):
+        cycle = []
+        for slot in slot_cycle:
+            singlet = next(items)
+            frame[slot] = singlet
+            cycle.append(singlet)
+        cycles.append(tuple(cycle))
+    return Infon(tuple(frame), tuple(cycles))
+
+
 @dataclass(frozen=True)
 class Infon:
     frame: tuple[Singlet, ...]

@@ -2,9 +2,11 @@
 """Inspect one structural decomposition per JSON line, followed by a summary.
 
     python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
+    python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
-Sizes are inclusive. Additive splits list zero-based parent cycle indices.
+Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
+Prefix splits give child sizes including their shared first singlet.
 Multiplicative splits give the sizes of the two phase-zero sections.
 Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
@@ -16,12 +18,14 @@ from dataclasses import asdict, dataclass
 import json
 
 import additive_decompose
+import additive_prefix_decompose
 import multiplicative_decompose
 from infon_model import Infon, make_frame
 
 
 OPERATIONS = {
     "additiveDecompose": additive_decompose,
+    "additivePrefixDecompose": additive_prefix_decompose,
     "multiplicativeDecompose": multiplicative_decompose,
 }
 
@@ -63,6 +67,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
         raise ValueError("require 1 <= start size <= end size")
     rules = OPERATIONS[operation]
     stats = {"left": Stats(), "right": Stats()}
+    sum_checks = {"correct": 0, "incorrect": 0, "invalid": 0}
     total = parents_without_splits = 0
     for size in range(start_size, end_size + 1):
         frame = make_frame(size)
@@ -92,13 +97,20 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                             for m in moves
                         ],
                     }
+                if rules is additive_prefix_decompose:
+                    check = rules.check_sum(parent, left.infon, right.infon)
+                    record["sum_check"] = check
+                    sum_checks[check["status"]] += 1
                 yield record
             if total == before:
                 parents_without_splits += 1
-    yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
-           "start_size": start_size, "end_size": end_size, "total_tests": total,
-           "parents_without_splits": parents_without_splits,
-           "left": asdict(stats["left"]), "right": asdict(stats["right"])}
+    summary = {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
+               "start_size": start_size, "end_size": end_size, "total_tests": total,
+               "parents_without_splits": parents_without_splits,
+               "left": asdict(stats["left"]), "right": asdict(stats["right"])}
+    if rules is additive_prefix_decompose:
+        summary["sum_checks"] = sum_checks
+    yield summary
 
 
 def main():

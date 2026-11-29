@@ -1,7 +1,7 @@
 """Phase-zero product sections, with the divisor on the left as in infonExper.dog."""
 
 from infon_ghosts import project_child
-from infon_model import walk_cycles
+from infon_model import place_traversal
 
 
 def splits(parent):
@@ -12,21 +12,8 @@ def splits(parent):
 
 
 def section(parent, selected, slot_links, apply_ghosts):
-    # Walk the projected links to learn which child slots belong to each
-    # cycle. Fill that walk with the actual references taken from the parent.
-    slots = range(len(selected))
-    slot_cycles = walk_cycles(slots, slot_links)
-    desired_frame = [None] * len(selected)
-    cycles = []
-    items = iter(selected)
-    for slot_cycle in slot_cycles:
-        cycle = []
-        for slot in slot_cycle:
-            singlet = next(items)
-            desired_frame[slot] = singlet
-            cycle.append(singlet)
-        cycles.append(tuple(cycle))
-    return project_child(parent.frame, tuple(cycles), desired_frame, apply_ghosts)
+    placed = place_traversal(selected, slot_links)
+    return project_child(parent.frame, placed.cycles, placed.frame, apply_ghosts)
 
 
 def decompose(parent, split, apply_ghosts):

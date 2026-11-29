@@ -73,6 +73,15 @@ function updateOverview() {
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
   $("total").textContent = number(run.count);
+  $("sum-filter").hidden = run.operation !== "additivePrefixDecompose";
+  const sums = summary?.sum_checks;
+  $("sum-summary").hidden = !sums;
+  if (sums) {
+    $("sum-summary").replaceChildren(element("strong", "Child sums"),
+      element("span", number(sums.correct) + " match"),
+      element("span", number(sums.incorrect) + " mismatch"),
+      element("span", number(sums.invalid) + " unreadable"));
+  }
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   for (const side of sides) {
     const stats = summary?.[side];
@@ -320,8 +329,13 @@ function childCard(row, side) {
   const head = element("div", undefined, "child-head");
   head.append(element("h3", capitalize(side) + " child"), element("span", capitalize(child.status), "badge " + child.status));
   const split = row.split[side];
-  const assignment = Array.isArray(split) ? "Parent cycle" + (split.length === 1 ? " " : "s ") + split.join(", ")
-                                          : "Section size " + split;
+  let assignment = "Section size " + split;
+  if (Array.isArray(split)) {
+    assignment = "Parent cycle" + (split.length === 1 ? " " : "s ") + split.join(", ");
+  } else if (row.operation === "additivePrefixDecompose") {
+    assignment = side === "left" ? "Prefix length " + split
+                                  : "Shared singlet " + row.parent.frame[0] + " · suffix length " + (split - 1);
+  }
   card.append(head, element("strong", child.infon, "infon"), element("p", assignment, "assign"));
   card.append(viewRows(child, capitalize(side) + " child"));
   const entries = element("dl");
@@ -370,6 +384,16 @@ function renderStructure(row) {
   }
   $("plot").replaceChildren(...row.parent.cycles.map((cycle, i) => cycleFigure(cycle, i, memberships)));
   $("children").replaceChildren(...sides.map(side => childCard(row, side)));
+  const sum = row.sum_check;
+  $("sum-check").hidden = !sum;
+  if (sum) {
+    const verdict = {correct: "Matches parent", incorrect: "Sum mismatch", invalid: "Unreadable child"};
+    const equation = sum.status === "invalid"
+      ? (sum.left ?? "?") + " + " + (sum.right ?? "?") + " · parent " + sum.parent
+      : sum.left + " + " + sum.right + (sum.status === "correct" ? " = " : " ≠ ") + sum.parent;
+    $("sum-check").replaceChildren(element("span", "Child sum", "field-label"),
+      element("strong", equation), element("span", verdict[sum.status], "badge " + sum.status));
+  }
   updateTrace(selectedSinglet);
 }
 
