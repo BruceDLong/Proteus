@@ -40,8 +40,7 @@ function showError(message) {
 
 function buildRuleControls() {
   const choices = {
-    trigger: {always: "Always", invalid: "Only if child is invalid",
-              "wrong-sum": "Wrong sum and this child must change", never: "Never"},
+    trigger: {always: "Always", invalid: "Only if child is invalid", never: "Never"},
     strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps",
                "parent-frame-crossings": "Count parent-frame crossings", "crossing-reassignment": "Reassign full-turn crossing"}
   };
@@ -58,11 +57,9 @@ function buildRuleControls() {
 }
 
 function selectedRules() {
-  const options = {closure: $("closure").value,
-                   trigger: sides.map(side => $(side + "-trigger").value),
-                   strategy: sides.map(side => $(side + "-strategy").value)};
-  if ($("on-wrong-sum").value) options.on_wrong_sum = $("on-wrong-sum").value;
-  return options;
+  return {closure: $("closure").value,
+          trigger: sides.map(side => $(side + "-trigger").value),
+          strategy: sides.map(side => $(side + "-strategy").value)};
 }
 
 function presetsFor(operation) {
@@ -74,33 +71,25 @@ function buildPresetMenu(operation) {
   select.replaceChildren();
   const shared = operation === "additivePrefixDecompose";
   const groups = new Map();
-  const retryNames = {"parent-projection": "project links", "parent-frame-crossings": "count crossings",
-                      "wrap-count": "count wraps", "crossing-reassignment": "reassign crossings"};
   for (const [name, rule] of Object.entries(presetsFor(operation))) {
+    // An open explorer can still serve an older catalog alongside this page.
+    if (rule.on_wrong_sum) continue;
     const closure = rule.closure === "section" ? "Section" : "First return";
-    const left = rule.strategy[0] === "parent-projection" ? "project left" : "count left crossings";
-    let group;
-    let label;
+    let container = select;
+    let label = closure + " · reassign both";
     if (shared) {
-      group = rule.closure === "section" ? "Section traversal" : "First return in parent cycles";
+      const left = rule.strategy[0] === "parent-projection" ? "project left" : "count left crossings";
       const right = rule.strategy[1] === "wrap-count" ? "count right wraps" : "count right crossings";
       label = closure + " · " + left + ", " + right;
       if (rule.trigger[1] === "invalid") label += " if invalid";
       if (name === "mixed") label += " (original mixed)";
-    } else {
-      const both = rule.strategy[0] === "crossing-reassignment";
-      group = "Direct";
-      label = closure + " · " + (both ? "reassign both" : left + ", reassign right");
-      if (rule.on_wrong_sum) {
-        group = both ? "Retry unused through size 24" : "Uses a sum retry";
-        label += " · retry " + retryNames[rule.on_wrong_sum];
+      if (!groups.has(closure)) {
+        const group = document.createElement("optgroup");
+        group.label = rule.closure === "section" ? "Section traversal" : "First return in parent cycles";
+        groups.set(closure, group);
+        select.append(group);
       }
-    }
-    if (!groups.has(group)) {
-      const optgroup = document.createElement("optgroup");
-      optgroup.label = group;
-      groups.set(group, optgroup);
-      select.append(optgroup);
+      container = groups.get(closure);
     }
     const option = new Option(label, name);
     if (name === "crossing-reassignment") {
@@ -108,7 +97,7 @@ function buildPresetMenu(operation) {
       option.dataset.start = "1";
       option.dataset.end = "24";
     }
-    groups.get(group).append(option);
+    container.append(option);
   }
   const custom = new Option("Custom", "custom");
   custom.disabled = true;
@@ -118,7 +107,7 @@ function buildPresetMenu(operation) {
 
 function updateRuleControls() {
   const options = selectedRules();
-  const same = rule => rule.closure === options.closure && rule.on_wrong_sum === options.on_wrong_sum && sides.every((side, i) =>
+  const same = rule => rule.closure === options.closure && sides.every((side, i) =>
     rule.trigger[i] === options.trigger[i] && rule.strategy[i] === options.strategy[i]);
   const presets = presetsFor($("operation").value);
   const preset = Array.from($("preset").options).find(option => {
@@ -136,13 +125,13 @@ function showRules(operation, options) {
   $("section-options").hidden = !sectionCatalog.operations[operation];
   if ($("section-options").hidden) return;
   buildPresetMenu(operation);
-  for (const id of ["left-strategy", "right-strategy", "on-wrong-sum"]) {
-    $(id).querySelector('option[value="crossing-reassignment"]').hidden = operation === "additivePrefixDecompose";
+  for (const side of sides) {
+    $(side + "-strategy").querySelector('option[value="crossing-reassignment"]').hidden = operation === "additivePrefixDecompose";
   }
   $("closure").value = options.closure;
-  $("on-wrong-sum").value = options.on_wrong_sum ?? "";
   for (const [i, side] of sides.entries()) {
-    $(side + "-trigger").value = options.trigger[i];
+    // A child previously triggered only by a retry has no initial ghost action.
+    $(side + "-trigger").value = options.trigger[i] === "wrong-sum" ? "never" : options.trigger[i];
     $(side + "-strategy").value = options.strategy[i];
   }
   updateRuleControls();
@@ -610,14 +599,6 @@ function renderStructure(row) {
     }
     const diagnosis = describeSumDiagnosis(row.sum_diagnosis, row);
     if (diagnosis) $("sum-check").append(element("span", diagnosis));
-    if (row.sum_trigger) {
-      const {before, retried} = row.sum_trigger;
-      const action = retried.length ? (row.ghosts ? "Retried " : "Planned retry for ") + retried.join(" and ") : "Skipped retry";
-      const initial = (before.left ?? "?") + " + " + (before.right ?? "?");
-      const reason = describeSumDiagnosis(row.sum_trigger.diagnosis, row);
-      $("sum-check").append(element("span", "Before retry · " + initial + " · " + action +
-        (reason && row.sum_trigger.diagnosis !== row.sum_diagnosis ? " · " + reason : "")));
-    }
   }
   updateTrace(selectedSinglet);
 }

@@ -1,9 +1,7 @@
 """Child frames, cycle closures, and sum check for the additive prefix experiments."""
 
-from dataclasses import dataclass
-
-from infon_ghosts import GhostMove, Projection, project_child
-from infon_model import Infon, Singlet, place_traversal
+from infon_ghosts import Projection, project_child
+from infon_model import Infon, place_traversal
 
 
 def rotated_slots(size, advance):
@@ -97,29 +95,15 @@ def crossing_owners(parent, right=()):
     return tuple(edges), None
 
 
-@dataclass(frozen=True)
-class SectionPlan:
-    inherited: Infon
-    planned: Infon
-    moves: tuple[GhostMove, ...]
-    triggered: bool
-    reassigned_crossing: tuple[Singlet, Singlet] | None = None
-
-    def result(self, apply_ghosts):
-        return Projection(self.planned if apply_ghosts else self.inherited, self.moves, self.triggered,
-                          self.reassigned_crossing)
-
-
-def plan_section(parent, selected, closure, trigger, strategy, *, reassignment=None):
+def project_section(parent, selected, closure, trigger, strategy, apply_ghosts, *, reassignment=None):
     start, turn = parent_turn(parent, selected[0])
     chosen = set(selected)
     frame = tuple(s for s in turn if s in chosen)
     inherited = inherited_child(parent, selected, frame, closure)
 
     # Test the inherited child before choosing any new links or frame order.
-    # A wrong-sum trigger waits for the other child's plan.
-    if trigger in ("never", "wrong-sum") or (trigger == "invalid" and inherited.isValid()):
-        return SectionPlan(inherited, inherited, (), False)
+    if trigger == "never" or (trigger == "invalid" and inherited.isValid()):
+        return Projection(inherited, (), False)
 
     reassigned_edge = None
     if strategy == "parent-projection":
@@ -134,8 +118,10 @@ def plan_section(parent, selected, closure, trigger, strategy, *, reassignment=N
         links = rotated_slots(len(selected), wraps)
 
     plan = place_traversal(selected, links)
-    projection = project_child(turn, plan.cycles, plan.frame, True, start_slot=start)
-    return SectionPlan(inherited, projection.infon, projection.moves_needed, True, reassigned_edge)
+    projection = project_child(turn, plan.cycles, plan.frame, apply_ghosts, start_slot=start)
+    # With ghosts off, report the planned moves alongside the inherited cycles and frame.
+    child = projection.infon if apply_ghosts else inherited
+    return Projection(child, projection.moves_needed, True, reassigned_edge)
 
 
 def matches_first_return(parent, child):
@@ -170,7 +156,7 @@ def sum_diagnosis(check, left_size, right_size):
     if target > (left_size - 1) + (right_size - 1):
         return "impossible"
     if check["status"] != "incorrect":
-        return check["status"]  # A correct or unreadable pair supplies no retry target.
+        return check["status"]
 
     # Keep the left reading fixed. If the right cannot supply the remainder,
     # every solution changes the LEFT. The symmetric test identifies the right.

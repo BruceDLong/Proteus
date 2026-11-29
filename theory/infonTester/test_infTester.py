@@ -36,38 +36,15 @@ class SingletTests(unittest.TestCase):
                                             (False, True): "right", (True, True): "both"}[must_change]
                             self.assertEqual(sum_diagnosis(check, a, b), expected)
 
-    def test_sum_retry_uses_one_snapshot_and_keeps_the_other_child(self):
-        for ghosts in (False, True):
-            baseline = run_tests("additiveConcatProjectBoth", 1, 7, ghosts)
-            experiment = run_tests("additiveConcatProjectBoth", 1, 7, ghosts, on_wrong_sum="wrap-count")
-            for original, row in zip(baseline, experiment):
-                if row["type"] == "summary":
-                    break
-                trace = row["sum_trigger"]
-                for side in ("left", "right"):
-                    if side not in trace["retried"]:
-                        self.assertEqual(row[side], original[side])
-                if row["test"] == 5:  # *3+1, sizes 1 and 2: only the right can supply one.
-                    self.assertEqual(trace, {"before": dict(left=0, right=0, parent=1, status="incorrect"),
-                                             "diagnosis": "right", "retried": ["right"]})
-                    self.assertEqual(row["right"]["cycles"], [[1, 2]])
-                    self.assertEqual(row["right"]["ghost_moves_needed"], [])
-                    self.assertEqual(row["sum_check"]["status"], "correct")
-
-    def test_wrong_sum_child_trigger_skips_ambiguous_impossible_and_unreadable(self):
-        for armed in ("left", "right"):
-            triggers = ["wrong-sum" if side == armed else "never" for side in ("left", "right")]
-            rows = run_tests("additiveConcatDecompose", 1, 12, True, trigger=triggers, strategy="wrap-count")
-            seen = set()
-            for row in rows:
-                if row["type"] == "summary":
-                    break
-                trace = row["sum_trigger"]
-                seen.add(trace["diagnosis"])
-                self.assertEqual(trace["retried"], [armed] if trace["diagnosis"] in (armed, "both") else [])
-                for side in ("left", "right"):
-                    self.assertEqual(row[side]["strategy_triggered"], side in trace["retried"])
-            self.assertTrue({"left", "right", "ambiguous", "impossible", "invalid", "correct"} <= seen)
+    def test_concatenated_closures_show_their_inherited_cycles_with_ghosts_off(self):
+        parent = Infon.from_size_value(4, 2, make_frame(4))
+        _, b, c, d = parent.frame
+        split = {"left": 1, "right": 3}
+        section = configured_operation("additiveConcatDecompose", preset="crossing-reassignment")
+        first_return = configured_operation("additiveConcatDecompose", preset="first-return-reassignment")
+        self.assertEqual(section.decompose(parent, split, False)[1].infon.cycles, ((c, b, d),))
+        self.assertEqual(first_return.decompose(parent, split, False)[1].infon.cycles, ((c,), (b, d)))
+        self.assertEqual(section.decompose(parent, split, True), first_return.decompose(parent, split, True))
 
     def test_zero_one_and_two_have_distinct_links(self):
         frame = make_frame(4)

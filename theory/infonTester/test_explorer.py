@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -168,30 +169,34 @@ class ExplorerTests(unittest.TestCase):
                             ("additiveConcatDecompose", {"preset": "mixed"}),
                             ("additiveConcatDecompose", {"strategy": ["wrap-count"] * 3}),
                             ("additivePrefixDecompose", {"trigger": "unknown"}),
-                            ("additiveConcatDecompose", {"on_wrong_sum": "unknown"})):
-            with self.assertRaises(ValueError):
-                self.server.runs.start(dict(operation=op, start=4, end=4, ghosts=True, section_options=options))
+                            ("additiveConcatDecompose", {"trigger": "wrong-sum"}),
+                            ("additiveConcatDecompose", {"preset": "crossing-reassignment-retry-wrap-count"}),
+                            ("additiveConcatDecompose", {"on_wrong_sum": "parent-projection"})):
+            with self.subTest(operation=op, options=options):
+                with self.assertRaises(HTTPError) as error:
+                    self.run_range(op, 4, 4, ghosts=True, section_options=options)
+                self.assertEqual(error.exception.code, 400)
         self.assertEqual(self.server.runs.snapshot()["id"], run)
 
-    def test_impossible_sum_filter_and_retry_export(self):
+    def test_impossible_sum_filter_and_mismatch_diagnosis(self):
         run = self.run_range("additiveConcatDecompose", 1, 7, ghosts=True,
-                             section_options=dict(trigger="invalid", strategy="wrap-count", on_wrong_sum="parent-projection"))
+                             section_options=dict(trigger="invalid", strategy="wrap-count"))
         query = dict(run=run, filter="sum_impossible")
         parents = json.loads(self.request("/api/parents", **query))["parents"]
         self.assertEqual(parents, [{"infon": f"*{n}+{n-1}", "count": n-1} for n in range(2, 8)])
         case = json.loads(self.request("/api/case", parent="*4+3", offset=1, **query))
-        self.assertEqual((case["test"], case["sum_diagnosis"], case["sum_trigger"]["retried"]), (19, "impossible", []))
+        self.assertEqual((case["test"], case["sum_diagnosis"]), (19, "impossible"))
         case = json.loads(self.request("/api/case", run=run, parent="*7+5", offset=1))
-        self.assertEqual((case["test"], case["sum_trigger"]["retried"], case["sum_diagnosis"]), (102, ["right"], "right"))
+        self.assertEqual((case["test"], case["sum_diagnosis"]), (102, "right"))
+        self.assertEqual(case["sum_check"], {"left": 1, "right": 3, "parent": 5, "status": "incorrect"})
         cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additiveConcatDecompose",
-                                       "--end-size", "7", "--ghosts", "--trigger", "invalid", "--strategy", "wrap-count",
-                                       "--on-wrong-sum", "parent-projection"])
+                                       "--end-size", "7", "--ghosts", "--trigger", "invalid", "--strategy", "wrap-count"])
         self.assertEqual(self.request("/api/export", run=run), cli)
 
     def test_each_listed_preset_runs_its_advertised_configuration(self):
         catalog = json.loads(self.request("/api/section-options"))
         for op, key, count in (("additivePrefixDecompose", "shared_first_presets", 8),
-                               ("additiveConcatDecompose", "presets", 14)):
+                               ("additiveConcatDecompose", "presets", 2)):
             presets = catalog[key]
             self.assertEqual(len(presets), count)
             self.assertEqual(len({json.dumps(rule, sort_keys=True) for rule in presets.values()}), count)

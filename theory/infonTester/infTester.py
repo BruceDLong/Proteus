@@ -8,7 +8,6 @@
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return-reassignment
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --ghosts --preset crossing-reassignment
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy parent-projection --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy wrap-count --on-wrong-sum parent-projection --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
@@ -55,16 +54,16 @@ OPERATIONS = {
 }
 
 
-def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
+def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None):
     rules = OPERATIONS[operation]
     if isinstance(rules, SectionDecomposition):
         presets = SHARED_FIRST_PRESETS if rules.shared_first else CONCAT_PRESETS
         if preset is not None and preset not in presets:
             raise ValueError(f"Unknown preset for {operation}. Choose from {', '.join(presets)}.")
         default = rules.options if preset is None else presets[preset]
-        options = section_options(default, closure=closure, trigger=trigger, strategy=strategy, on_wrong_sum=on_wrong_sum)
+        options = section_options(default, closure=closure, trigger=trigger, strategy=strategy)
         return SectionDecomposition(rules.shared_first, options)
-    if any(option is not None for option in (preset, closure, trigger, strategy, on_wrong_sum)):
+    if any(option is not None for option in (preset, closure, trigger, strategy)):
         raise ValueError("Section options apply only to shared-first and concatenated summands.")
     return rules
 
@@ -166,12 +165,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
             for split in rules.splits(parent):
                 record = {"type": "test", "test": all_cases.total_tests + 1, "operation": operation,
                           "ghosts": apply_ghosts, **settings, "parent": parent_record, "split": split}
-                if section:
-                    (left, right), trace = section.decompose_with_trace(parent, split, apply_ghosts)
-                    if trace is not None:
-                        record["sum_trigger"] = trace
-                else:
-                    left, right = rules.decompose(parent, split, apply_ghosts)
+                left, right = rules.decompose(parent, split, apply_ghosts)
                 for side, projection in (("left", left), ("right", right)):
                     child = projection.infon
                     match_options = {"strategy_applied": True} if projection.strategy_triggered and apply_ghosts else {}
@@ -233,13 +227,10 @@ def main():
     parser.add_argument("--closure", choices=CLOSURES, help="initial cycle closure on the inherited frame")
     parser.add_argument("--trigger", choices=TRIGGERS, nargs="+", help="when to plan, one choice or LEFT RIGHT")
     parser.add_argument("--strategy", choices=STRATEGIES, nargs="+", help="how to choose links and frame, one choice or LEFT RIGHT")
-    parser.add_argument("--on-wrong-sum", choices=STRATEGIES,
-                        help="after the child rules, retry each operand that must change using this strategy")
     args = parser.parse_args()
     if not 1 <= args.start_size <= args.end_size:
         parser.error("require 1 <= start size <= end size")
-    options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy,
-                   on_wrong_sum=args.on_wrong_sum)
+    options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy)
     try:
         for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts, **options):
             print(json.dumps(record))

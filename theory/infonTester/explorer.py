@@ -80,8 +80,6 @@ class Runs:
                 self.state["section_options"] = options.record()
                 command.extend(["--closure", options.closure, "--trigger", *options.trigger,
                                 "--strategy", *options.strategy])
-                if options.on_wrong_sum:
-                    command.extend(["--on-wrong-sum", options.on_wrong_sum])
             if ghosts:
                 command.append("--ghosts")
             self.worker = Thread(target=self.collect, args=(run, command), daemon=True)

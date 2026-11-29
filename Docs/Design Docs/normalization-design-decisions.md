@@ -5886,6 +5886,8 @@ summaries record the effective closure, triggers and strategies.
 
 ### Retry an operand required to change by an incorrect sum
 
+This historical experiment was [retired after comparing the resulting structures](#retire-sum-directed-retries-from-the-singlet-tester).
+
 For child sizes `a` and `b`, a parent reading above `(a - 1) + (b - 1)`
 is unreachable. The explorer's **Cannot be fixed at these sizes** filter
 shows these cuts, including ones with an unreadable child. For a reachable
@@ -5994,3 +5996,19 @@ on all 4,324 representable cuts, including all 3,773 without a singleton
 child. The other 276 reconstructions differed. The explorer reports the
 representable subtotal using the child-size bound, so a failed reconstruction
 on a representable cut still counts in its denominator.
+
+### Retire sum-directed retries from the singlet tester
+
+The tester builds each child once and diagnoses the sum after both children
+are complete. The mismatch diagnosis and the impossible-cut filter still
+show what the two child sizes allow. Both the follow-up retry and the
+per-child wrong-sum trigger are retired.
+
+With ghosts on, all 14 former concatenated presets produced the same ordered
+child frames, value cycles and ghost moves on all 4,600 cuts through size 24.
+Eight retry variants never fired. Four retried 544 cuts each and produced the
+same structures as direct crossing reassignment. The two direct presets keep
+the section and first-return closures for inspecting inherited children with
+ghosts off. For example, cutting `*4+2` after one singlet gives the right
+child the cycle `(2,1,3)` under section closure and the cycles `(2)`, `(1,3)`
+under first return.
