@@ -6032,7 +6032,7 @@ localhost tool. Visitors can inspect cases, export JSONL and compare presets
 using their own device. IndexedDB holds the latest completed run when browser
 storage is available. [Build and page integration](../../theory/infonTester/public-explorer.md)
 
-The opening example uses shared-first cuts through size 6. The form previews
+The opening example uses shared-first cuts with ghosts on across sizes 1–24. The form previews
 the number of cases for the selected operation and range. The overview labels
 the settings that produced the displayed cases even after the form changes.
 Sizes 1–24 give 4,900 shared-first cuts and 4,600 concatenated cuts. Whole
