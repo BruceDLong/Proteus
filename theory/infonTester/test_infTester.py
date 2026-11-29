@@ -3,6 +3,7 @@
 import unittest
 
 import additive_concat_decompose as concat
+import additive_concat_first_return as first_return
 import additive_concat_project as concat_project
 import additive_concat_repair as concat_repair
 import additive_decompose as additive
@@ -207,6 +208,33 @@ class SingletTests(unittest.TestCase):
         self.assertEqual(summary["sum_checks"], {"correct": 9, "incorrect": 21, "invalid": 0})
         self.assertEqual(summary["without_singleton_children"]["sum_checks"],
                          {"correct": 7, "incorrect": 11, "invalid": 0})
+
+    def test_first_return_case_30_closes_each_section_along_the_parent_cycle(self):
+        frame = make_frame(5)
+        a, b, c, d, e = frame
+        parent = Infon.from_size_value(5, 2, frame)  # a → c → e → b → d → a
+        split = {"left": 2, "right": 3}
+        for ghosts in (False, True):
+            left, right = first_return.decompose(parent, split, ghosts)
+            self.assertEqual(left.infon, Infon((a, c), ((a, c),)))
+            self.assertEqual(right.infon, Infon((e, b, d), ((e, b, d),)))
+            self.assertEqual((left.moves_needed, right.moves_needed), ((), ()))
+            self.assertEqual(first_return.check_sum(parent, left.infon, right.infon),
+                             {"left": 1, "right": 1, "parent": 2, "status": "correct"})
+        # Two self-links display the same two labels but fail first return.
+        self.assertFalse(first_return.matches(parent, split, "left", Infon((a, c), ((a,), (c,)))))
+
+    def test_first_return_keeps_separate_parent_cycles_even_when_unreadable(self):
+        frame = make_frame(6)
+        a, b, c, d, e, f = frame
+        parent = Infon.from_size_value(6, 2, frame)  # (a c e) (b d f)
+        for ghosts in (False, True):
+            left, right = first_return.decompose(parent, {"left": 2, "right": 4}, ghosts)
+            self.assertEqual(left.infon.cycles, ((a, c),))
+            self.assertEqual(right.infon, Infon((e, f, b, d), ((e,), (b, d, f))))
+            self.assertIsNone(right.infon.getValue())
+            self.assertEqual(first_return.check_sum(parent, left.infon, right.infon)["status"], "invalid")
+            self.assertEqual(right.moves_needed, ())
 
     def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
         parent = Infon.from_size_value(5, 2, make_frame(5))

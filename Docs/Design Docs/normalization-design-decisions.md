@@ -5845,3 +5845,18 @@ sum to `v` exactly when `k*v` is divisible by `n`. Otherwise they sum to
 The explorer's **Correct sums** metric counts pairs whose two completed
 readings add to the parent, for both the full run and the subset without
 a `*1+0` child.
+
+### First return on both concatenated summands
+
+`additiveConcatFirstReturn` gives the prefix and suffix the same closure rule.
+Within each parent value cycle, retain just the singlets assigned to that child
+and close the retained cycle back to its first member. Each child's frame follows
+one turn of the parent frame from the child's first singlet. This requires zero
+ghost moves. A child whose links give different steps in that frame is recorded
+as unreadable. The sum is checked only after both structures have been built.
+
+For `*5+2` cut after `0, 2`, the parent cycle is `0 → 2 → 4 → 1 → 3 → 0`.
+First return gives the cycles `0 → 2 → 0` and `4 → 1 → 3 → 4`, each with
+a reading of one. For `*6+2` cut after `0, 2`, the suffix retains the self-link
+on `4` and the cycle `1 → 3 → 5 → 1`. These cannot give a common step in its
+frame, so the sum is unreadable.

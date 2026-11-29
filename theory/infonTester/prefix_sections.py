@@ -36,10 +36,14 @@ def projected_slot_links(frame, successors, child_size):
     return links
 
 
+def parent_turn(parent, origin):
+    """Read one turn of the parent frame, starting at this child's origin."""
+    start = parent.frame.index(origin)
+    return start, parent.frame[start:] + parent.frame[:start]
+
+
 def inherited_section(parent, selected):
-    """Start this child's turn at its first selected singlet in the parent frame."""
-    start = parent.frame.index(selected[0])
-    frame = parent.frame[start:] + parent.frame[:start]
+    start, frame = parent_turn(parent, selected[0])
     return start, frame, inherited_child(parent, selected, frame)
 
 

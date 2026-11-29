@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id);
 const number = value => value.toLocaleString();
 const sides = ["left", "right"];
-const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid", "additiveConcatProjectBoth"];
+const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid", "additiveConcatProjectBoth",
+  "additiveConcatFirstReturn"];
 const capitalize = word => word[0].toUpperCase() + word.slice(1);
 let run = null;
 let parent = null;
