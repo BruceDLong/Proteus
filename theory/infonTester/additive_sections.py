@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass, replace
 
-from prefix_sections import check_sum, crossing_owners, matches_first_return, plan_section, sum_diagnosis
+from prefix_sections import (check_sum, crossing_owners, matches_first_return, plan_section,
+                             reconstruct_concatenated, reconstruct_shared_first, sum_diagnosis)
 
 
 CLOSURES = ("section", "first-return")
@@ -110,6 +111,11 @@ class SectionDecomposition:
     def decompose(self, parent, split, apply_ghosts):
         children, _ = self.decompose_with_trace(parent, split, apply_ghosts)
         return children
+
+    def reconstruct(self, left, right):
+        if self.shared_first:
+            return reconstruct_shared_first(left, right)
+        return reconstruct_concatenated(left, right)
 
     def decompose_with_trace(self, parent, split, apply_ghosts):
         sections = self.sections(parent, split)

@@ -191,6 +191,19 @@ class SingletTests(unittest.TestCase):
             self.assertEqual(check["frame_matches"], expected_frame == case["parent"]["frame"])
             self.assertEqual(check["cycles_match"], expected_cycles == case["parent"]["cycles"])
 
+    def test_concatenated_inverse_uses_both_complete_child_walks(self):
+        rule = configured_operation("additiveConcatDecompose", preset="crossing-reassignment")
+        # All labels are identical. Only the singlet objects distinguish slots.
+        frame = tuple(Singlet(9) for _ in range(6))
+        parent = Infon.from_size_value(6, 4, frame)
+        left, right = (p.infon for p in rule.decompose(parent, {"left": 4, "right": 2}, True))
+        rebuilt, left_edges, right_edges = rule.reconstruct(left, right)
+        self.assertEqual(rebuilt.frame, frame)
+        self.assertEqual(rebuilt.cycles, ((frame[0], frame[4], frame[2]), (frame[1], frame[5], frame[3])))
+        self.assertEqual((len(left_edges), len(right_edges)), (3, 1))
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            rule.reconstruct(left, left)
+
     def test_concat_cuts_partition_the_actual_parent_walk(self):
         for size, value in ((1, 0), (2, 0), (6, 2), (7, 5)):
             frame = tuple(Singlet(90 - i) for i in range(size))

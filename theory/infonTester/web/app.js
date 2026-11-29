@@ -191,6 +191,12 @@ function renderStatsRow(prefix, summary, count) {
     cell("exact-reconstructions").textContent = number(exact);
     cell("reconstruction-mismatches").textContent = number(count - exact);
   }
+  const representable = summary?.representable_reconstructions;
+  const subtotal = cell("representable-reconstructions");
+  subtotal.hidden = !representable;
+  if (representable) {
+    subtotal.textContent = "Representable cuts · " + number(representable.exact) + " / " + number(representable.total) + " exact";
+  }
   const checks = summary?.result_checks ?? summary?.sum_checks;
   cell("sum-summary").hidden = !checks;
   if (checks) {
@@ -223,7 +229,7 @@ function updateOverview() {
   $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
   $("impossible-filter").hidden = $("sum-filter").hidden;
   $("result-filter").hidden = summary ? !summary.result_checks : run.operation !== "multiplicativeDecompose";
-  $("reconstruction-filter").hidden = run.operation !== "additivePrefixDecompose";
+  $("reconstruction-filter").hidden = !sectionCatalog.operations[run.operation];
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   const filtered = summary?.without_singleton_children;
@@ -529,7 +535,7 @@ function describeSumDiagnosis(diagnosis, row) {
 
 function renderReconstruction(row) {
   const panel = $("reconstruction");
-  panel.hidden = row.operation !== "additivePrefixDecompose";
+  panel.hidden = !sectionCatalog.operations[row.operation];
   if (panel.hidden) {
     panel.replaceChildren();
     return;
@@ -556,7 +562,8 @@ function renderReconstruction(row) {
     const links = edges[side].map(([source, target]) => source + " → " + target);
     details.append(element("p", capitalize(side) + " backward links (" + links.length + ") · " + (links.join(", ") || "none")));
   }
-  const walk = row.left.cycles.flat().concat(row.right.cycles.flat().slice(1));
+  const rightStart = row.operation === "additivePrefixDecompose" ? 1 : 0;
+  const walk = row.left.cycles.flat().concat(row.right.cycles.flat().slice(rightStart));
   details.append(element("p", "Joined traversal · [" + walk.join(", ") + "]"));
   panel.replaceChildren(heading, element("strong", rebuilt.infon, "infon"),
     viewRows(rebuilt, "Reconstructed parent"), details);

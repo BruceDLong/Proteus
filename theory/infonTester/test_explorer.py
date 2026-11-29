@@ -119,9 +119,11 @@ class ExplorerTests(unittest.TestCase):
         run = self.run_range("additiveConcatDecompose", 1, 6)
         summary = json.loads(self.request("/api/status"))["summary"]
         self.assertEqual((summary["total_tests"], summary["parents_without_splits"]), (70, 1))
-        self.assertNotIn("exact_reconstructions", summary)
-        self.assertNotIn("exact_reconstructions", summary["without_singleton_children"])
-        self.assertEqual(json.loads(self.request("/api/parents", run=run, filter="reconstruction_mismatch"))["total"], 0)
+        self.assertEqual(summary["representable_reconstructions"], {"exact": 42, "total": 55})
+        self.assertEqual(summary["without_singleton_children"]["representable_reconstructions"], {"exact": 17, "total": 26})
+        mismatch = json.loads(self.request("/api/case", run=run, parent="*2+1", filter="reconstruction_mismatch"))
+        self.assertTrue(mismatch["reconstruction"]["frame_matches"])
+        self.assertFalse(mismatch["reconstruction"]["cycles_match"])
         query = dict(run=run, parent="*6+5", filter="sum_mismatch")
         row = json.loads(self.request("/api/case", offset=2, **query))
         self.assertEqual(row["split"], {"left": 3, "right": 3})
@@ -146,9 +148,12 @@ class ExplorerTests(unittest.TestCase):
         summary = json.loads(self.request("/api/status"))["summary"]
         self.assertEqual(summary["total_tests"], 4600)
         self.assertEqual(summary["sum_checks"], {"correct": 4324, "incorrect": 276, "invalid": 0})
+        self.assertEqual(summary["exact_reconstructions"], 4324)
+        self.assertEqual(summary["representable_reconstructions"], {"exact": 4324, "total": 4324})
         filtered = summary["without_singleton_children"]
         self.assertEqual(filtered["total_tests"], 4004)
         self.assertEqual(filtered["sum_checks"], {"correct": 3773, "incorrect": 231, "invalid": 0})
+        self.assertEqual(filtered["representable_reconstructions"], {"exact": 3773, "total": 3773})
         case = json.loads(self.request("/api/case", run=run, parent="*6+4", offset=3))
         self.assertEqual(case["test"], 64)
         self.assertEqual(case["left"]["reassigned_crossing"], {"source": 3, "target": 1})
@@ -203,6 +208,9 @@ class ExplorerTests(unittest.TestCase):
                         else:
                             fits = case["sum_check"]["parent"] <= sum(case["split"].values()) - 2
                             self.assertEqual(case["sum_check"]["status"] == "correct", fits)
+                            rebuilt = case["reconstruction"]
+                            self.assertEqual((rebuilt["frame"], rebuilt["cycles"]) ==
+                                             (case["parent"]["frame"], case["parent"]["cycles"]), fits)
 
 
 if __name__ == "__main__":

@@ -15,8 +15,9 @@ Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
 Shared-first splits count the first singlet in both children. Concatenated
 splits count every singlet in exactly one child. All additive modes report
 how many child pairs read back to the parent value in sum_checks.correct.
-Shared-first summaries count exact_reconstructions when both the rebuilt
-frame and the ordered value cycles match the original parent.
+Shared-first and concatenated summaries count exact_reconstructions when both
+the rebuilt frame and ordered value cycles match. Concatenated summaries also
+give exact and total counts for cuts whose child sizes can represent the sum.
 Multiplicative splits give the sizes of the two phase-zero sections.
 result_checks.correct counts pairs that reconstruct both the parent's size
 and its reading (left reading times right size plus right reading).
@@ -36,7 +37,7 @@ import multiplicative_decompose
 from additive_sections import (CLOSURES, CONCAT_PRESETS, SHARED_FIRST_PRESETS, STRATEGIES, TRIGGERS,
                                SectionDecomposition, SectionOptions, section_options)
 from infon_model import Infon, make_frame
-from prefix_sections import reconstruct_shared_first, sum_diagnosis
+from prefix_sections import sum_diagnosis
 
 
 OPERATIONS = {
@@ -96,6 +97,7 @@ class CaseStats:
     total_tests: int = 0
     tests_needing_ghosts: int = 0
     exact_reconstructions: int = 0
+    representable_reconstructions: dict = field(default_factory=lambda: dict(exact=0, total=0))
     left: Stats = field(default_factory=Stats)
     right: Stats = field(default_factory=Stats)
     checks: dict = field(default_factory=lambda: dict(correct=0, incorrect=0, invalid=0))
@@ -110,13 +112,20 @@ class CaseStats:
         if check_key in case:
             self.checks[case[check_key]["status"]] += 1
         rebuilt = case.get("reconstruction")
-        if rebuilt and rebuilt["frame_matches"] and rebuilt["cycles_match"]:
-            self.exact_reconstructions += 1
+        if rebuilt:
+            exact = rebuilt["frame_matches"] and rebuilt["cycles_match"]
+            self.exact_reconstructions += exact
+            # The size bound is checked even when a child is unreadable or its sum is wrong.
+            if case["sum_diagnosis"] != "impossible":
+                self.representable_reconstructions["total"] += 1
+                self.representable_reconstructions["exact"] += exact
 
-    def summary(self, check_key, shared_first):
+    def summary(self, check_key, section):
         counts = asdict(self)
-        if not shared_first:
+        if section is None:
             del counts["exact_reconstructions"]
+        if section is None or section.shared_first:
+            del counts["representable_reconstructions"]
         checks = counts.pop("checks")
         if check_key:
             counts[check_key + "s"] = checks
@@ -136,10 +145,10 @@ def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
     if not 1 <= start_size <= end_size:
         raise ValueError("require 1 <= start size <= end size")
     rules = configured_operation(operation, **options)
-    shared_first = isinstance(rules, SectionDecomposition) and rules.shared_first
+    section = rules if isinstance(rules, SectionDecomposition) else None
     if apply_ghosts is None:
         apply_ghosts = options.get("preset") is not None
-    settings = {"section_options": rules.options.record()} if isinstance(rules, SectionDecomposition) else {}
+    settings = {"section_options": section.options.record()} if section else {}
     if hasattr(rules, "check_result"):
         check_key, check_pair = "result_check", rules.check_result
     else:
@@ -157,8 +166,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
             for split in rules.splits(parent):
                 record = {"type": "test", "test": all_cases.total_tests + 1, "operation": operation,
                           "ghosts": apply_ghosts, **settings, "parent": parent_record, "split": split}
-                if isinstance(rules, SectionDecomposition):
-                    (left, right), trace = rules.decompose_with_trace(parent, split, apply_ghosts)
+                if section:
+                    (left, right), trace = section.decompose_with_trace(parent, split, apply_ghosts)
                     if trace is not None:
                         record["sum_trigger"] = trace
                 else:
@@ -185,8 +194,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
                     if projection.reassigned_crossing is not None:
                         source, target = projection.reassigned_crossing
                         record[side]["reassigned_crossing"] = {"source": source.label, "target": target.label}
-                if shared_first:
-                    rebuilt, left_edges, right_edges = reconstruct_shared_first(left.infon, right.infon)
+                if section:
+                    rebuilt, left_edges, right_edges = section.reconstruct(left.infon, right.infon)
                     record["reconstruction"] = {
                         **describe(rebuilt),
                         "backward_links": {side: [[s.label, t.label] for s, t in edges.items()]
@@ -208,8 +217,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
                 parents_without_splits += 1
     yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts, **settings,
            "start_size": start_size, "end_size": end_size, "parents_without_splits": parents_without_splits,
-           **all_cases.summary(check_key, shared_first),
-           "without_singleton_children": without_singletons.summary(check_key, shared_first)}
+           **all_cases.summary(check_key, section),
+           "without_singleton_children": without_singletons.summary(check_key, section)}
 
 
 def main():

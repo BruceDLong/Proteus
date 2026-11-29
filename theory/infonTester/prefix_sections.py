@@ -59,11 +59,22 @@ def backward_links(infon):
 
 
 def reconstruct_shared_first(left, right):
-    """Rebuild a candidate parent from the two child views, preserving singlet identity."""
+    """The shared origin appears once in the reconstructed traversal."""
     prefix, suffix = left.traversal(), right.traversal()
     if not prefix or not suffix or prefix[0] is not suffix[0] or set(prefix) & set(suffix) != {prefix[0]}:
         raise ValueError("Shared-first children must share exactly their first singlet.")
-    walk = prefix + suffix[1:]
+    return _rebuild_from_walk(prefix + suffix[1:], left, right)
+
+
+def reconstruct_concatenated(left, right):
+    """Both disjoint traversals contribute every one of their singlets."""
+    prefix, suffix = left.traversal(), right.traversal()
+    if not prefix or not suffix or not set(prefix).isdisjoint(suffix):
+        raise ValueError("Concatenated children must have nonempty, disjoint traversals.")
+    return _rebuild_from_walk(prefix + suffix, left, right)
+
+
+def _rebuild_from_walk(walk, left, right):
     left_edges, right_edges = backward_links(left), backward_links(right)
     # The two local counts fix the slot rotation. Walking those slots in
     # canonical cycle order places every singlet from the joined traversal.

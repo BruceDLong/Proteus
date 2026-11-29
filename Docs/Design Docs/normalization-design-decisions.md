@@ -5979,3 +5979,18 @@ or crossing count works with a reassignment retry on 544 cuts. Four more
 settings per closure configure a retry after reassigning both children.
 Those retries never fired. The menu distinguishes the three groups and
 keeps the original concatenated 1–24 reference preset.
+
+### Reconstruct a concatenated parent
+
+Append the entire right child traversal to the left. Disjoint children each
+supply their own first singlet. Count backward value links in each child's
+frame, then use their combined count to place the joined traversal into frame
+slots with the same cycle walker as the shared-first decoder. The decoder
+takes only the two child infons. The tester compares the finished frame and
+ordered cycles against the original by singlet identity.
+
+For all 14 concatenated presets through size 24, both structures matched
+on all 4,324 representable cuts, including all 3,773 without a singleton
+child. The other 276 reconstructions differed. The explorer reports the
+representable subtotal using the child-size bound, so a failed reconstruction
+on a representable cut still counts in its denominator.
