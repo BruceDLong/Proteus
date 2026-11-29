@@ -6051,3 +6051,11 @@ includes these rules inline so the downloaded Decomposer also works offline.
 
 The concatenated result displays its capacity diagnosis after the child reads.
 The child sizes bound their sum even if a reading is invalid or ghosts are off.
+
+### Compose typed infons from their singlet links
+
+The standalone Composer assigns fresh identities to the input frames. Shared-0
+reuses the first identity in every operand. Concatenated frames are disjoint.
+The app folds the operand list from left to right using the Explorer's backward
+edge reconstruction. It reads the completed parent's origin edge and verifies
+the rotation on every frame slot before displaying the numeric signature.

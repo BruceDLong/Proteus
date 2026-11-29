@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infon Composer · Infomage</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f6f7f2; color:#20392e; font:1rem/1.5 "Inter",system-ui,sans-serif }
+main { max-width:60rem; margin:auto; padding:clamp(1rem,4vw,3rem) }
+h1 { margin:.6rem 0 1.4rem; font:500 clamp(2.5rem,6vw,4rem)/1.1 Georgia,serif }
+h2 { margin:0 0 .6rem; font-size:1.25rem }
+form,article { padding:1.2rem; border:1px solid #c8d4cb; background:white; border-radius:.65rem; margin:1rem 0 }
+fieldset { border:0; padding:0; margin:0 0 1rem } legend,.input-label { font-weight:650; margin-bottom:.4rem; display:block }
+fieldset label { display:inline-block; margin-right:1rem }
+input,button { font:inherit; accent-color:#24583e }
+.entry { display:flex; gap:.6rem; flex-wrap:wrap }
+#operands { min-width:0; flex:1 1 19rem; padding:.6rem; border:1px solid #899c90; border-radius:.35rem; font-family:monospace }
+button { background:#24583e; color:white; border:0; padding:.55rem 1.3rem; border-radius:.35rem; cursor:pointer }
+#answer { display:block; font:bold 2.4rem monospace; color:#205a40; margin:.4rem 0 1rem }
+dl { display:grid; grid-template-columns:auto 1fr; gap:.45rem 1rem; margin:0 }
+dt { font-weight:600 } dd { margin:0; overflow-wrap:anywhere; font-family:monospace }
+summary { cursor:pointer; font-weight:650 } details { border-top:1px solid #dce3dd; padding:.65rem 0 }
+details dl { margin-top:.6rem } a { color:#24583e } #message { color:#813b24 }
+@media(max-width:520px){dl{display:block} dd{margin-bottom:.5rem}}
+</style>
+</head>
+<body><main>
+<a href="./">Infon apps</a>
+<h1>Infon Composer</h1>
+<form id="form">
+<fieldset><legend>Additive join</legend>
+<label><input type="radio" name="mode" value="shared" checked> Shared-0</label>
+<label><input type="radio" name="mode" value="concat"> Concatenated</label>
+</fieldset>
+<label class="input-label" for="operands">Infons in join order</label>
+<div class="entry"><input id="operands" value="*4+3, *5+2, *7+3" spellcheck="false" autocomplete="off"><button>Compose</button></div>
+</form>
+<p id="message" role="status"></p>
+<section id="output" aria-live="polite"></section>
+</main>
+<script>
+// Singlet labels are unique across operands except for the shared origin.
+// Cycle boundaries and order follow the first unused frame slot, as in the Explorer.
+function walkSlots(links) {
+  const visited = new Set(), cycles = [];
+  for (let start=0; start<links.length; start++) {
+    if (visited.has(start)) continue;
+    const cycle=[];
+    for (let slot=start; !visited.has(slot); slot=links[slot]) {
+      visited.add(slot);
+      cycle.push(slot);
+    }
+    cycles.push(cycle);
+  }
+  return cycles;
+}
+function slots(size,step) {
+  return Array.from({length:size},(_,i)=>(i+step)%size);
+}
+function operand(frame,step) {
+  return {frame,cycles:walkSlots(slots(frame.length,step)).map(c=>c.map(i=>frame[i]))};
+}
+function edges(infon) {
+  return infon.cycles.flatMap(c=>c.map((s,i)=>[s,c[(i+1)%c.length]]));
+}
+function crossings(infon) {
+  const rank=new Map(infon.frame.map((s,i)=>[s,i]));
+  return edges(infon).filter(([s,t])=>rank.get(t)<rank.get(s));
+}
+function join(left,right,shared) {
+  const leftEdges=crossings(left), rightEdges=crossings(right);
+  const walk=left.cycles.flat().concat(right.cycles.flat().slice(shared?1:0));
+  // Each backward child edge advances the parent slot rotation once.
+  // Place identities from the joined walk into those slot cycles.
+  const frame=Array(walk.length);
+  let next=0;
+  const links=slots(frame.length,leftEdges.length+rightEdges.length);
+  const cycles=walkSlots(links).map(c=>c.map(i=>frame[i]=walk[next++]));
+  return {parent:{frame,cycles},leftEdges,rightEdges};
+}
+function reading(infon) {
+  const links=new Map(edges(infon));
+  const frame=infon.frame;
+  const step=frame.indexOf(links.get(frame[0]));
+  if (step<0 || !frame.every((s,i)=>links.get(s)===frame[(i+step)%frame.length]))
+    throw Error('The resulting frame and cycles do not read a consistent value.');
+  return '*'+frame.length+'+'+step;
+}
+function compose(text,shared) {
+  let label=0, inputSlots=0;
+  const parts=text.split(',').map((part,i)=>{
+    const match=/^\s*\*(\d+)\s*\+\s*(\d+)\s*$/.exec(part);
+    if (!match) throw Error('Enter operand '+(i+1)+' as *size+value. Separate operands with commas.');
+    const size=Number(match[1]), step=Number(match[2]);
+    if (!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(step)||step>=size)
+      throw Error('Operand '+(i+1)+' needs a positive size and a value from 0 through size − 1.');
+    inputSlots+=size;
+    if (inputSlots>10000) throw Error('This diagram supports up to 10,000 input frame slots.');
+    const frame=Array.from({length:size},(_,slot)=>shared && i>0 && slot===0 ? 0 : label++);
+    return operand(frame,step);
+  });
+  if (parts.length<2) throw Error('Enter at least two infons to join.');
+  let current=parts[0];
+  const steps=[];
+  for (const right of parts.slice(1)) {
+    const result=join(current,right,shared);
+    steps.push({left:reading(current),right:reading(right),result:reading(result.parent),
+      leftEdges:result.leftEdges,rightEdges:result.rightEdges});
+    current=result.parent;
+  }
+  return {current,steps,parts};
+}
+function node(tag,text) {
+  const element=document.createElement(tag);
+  if(text!==undefined) element.textContent=text;
+  return element;
+}
+function rows(pairs) {
+  const dl=node('dl');
+  for(const [label,value] of pairs) dl.append(node('dt',label),node('dd',value));
+  return dl;
+}
+function structure(x) {
+  return rows([['Frame','['+x.frame.join(' ')+']'],['Value cycles',x.cycles.map(c=>'('+c.join(' → ')+')').join(' ')]]);
+}
+function render() {
+  const output=document.querySelector('#output'),message=document.querySelector('#message');
+  output.replaceChildren(); message.textContent='';
+  try {
+    const shared=document.querySelector('input[name=mode]:checked').value==='shared';
+    const {current,steps,parts}=compose(document.querySelector('#operands').value,shared);
+    const panel=node('article'), answer=node('output',reading(current)); answer.id='answer';
+    panel.append(node('h2',shared?'Shared-0 result':'Concatenated result'),answer,structure(current));
+    const trace=node('article');trace.append(node('h2','Join steps'));
+    function edgeList(es){return es.map(([s,t])=>s+' → '+t).join(', ') || 'None';}
+    for (const step of steps) {
+      const detail=node('details');
+      detail.append(node('summary',step.left+' joined with '+step.right+' gives '+step.result),
+        rows([['Left backward links',edgeList(step.leftEdges)],['Right backward links',edgeList(step.rightEdges)]]));
+      trace.append(detail);
+    }
+    const inputs=node('details');inputs.append(node('summary','Operand frames and cycles'));
+    for(const part of parts) inputs.append(node('h3',reading(part)),structure(part));
+    trace.append(inputs);output.append(panel,trace);
+  } catch(error) { message.textContent=error.message; }
+}
+document.querySelector('#form').onsubmit=e=>{e.preventDefault();render()};
+for(const radio of document.querySelectorAll('[name=mode]')) radio.onchange=render;
+document.querySelector('#operands').oninput=()=>{
+  document.querySelector('#output').replaceChildren();
+  document.querySelector('#message').textContent='';
+};
+render();
+</script></body></html>
