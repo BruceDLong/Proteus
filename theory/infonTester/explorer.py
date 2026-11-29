@@ -18,8 +18,8 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from additive_sections import CONCAT_PRESETS, SHARED_FIRST_PRESETS, SectionDecomposition
-from infTester import OPERATIONS, configured_operation
+from additive_sections import SectionDecomposition
+from infTester import OPERATIONS, configured_operation, run_settings, section_catalog
 from prefix_sections import sum_diagnosis
 
 
@@ -39,14 +39,6 @@ FILTERS = {
     "reconstruction_mismatch": """(json_extract(line, '$.reconstruction.frame_matches') = 0 OR
                                    json_extract(line, '$.reconstruction.cycles_match') = 0)""",
 }
-
-
-def run_settings(args):
-    op, start, end, ghosts = (args.get(k) for k in ("operation", "start", "end", "ghosts"))
-    if (op not in OPERATIONS or type(start) is not int or type(end) is not int
-            or not 1 <= start <= end or type(ghosts) is not bool):
-        raise ValueError("Choose an operation and whole sizes with 1 ≤ start ≤ end.")
-    return op, start, end, ghosts
 
 
 def preset_summary(args):
@@ -222,11 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(runs.snapshot())
             return
         elif url.path == "/api/section-options":
-            self.send_data({"comparison_url": "/compare",
-                            "presets": {k: v.record() for k, v in CONCAT_PRESETS.items()},
-                            "shared_first_presets": {k: v.record() for k, v in SHARED_FIRST_PRESETS.items()},
-                            "operations": {k: rules.options.record() for k, rules in OPERATIONS.items()
-                                           if isinstance(rules, SectionDecomposition)}})
+            self.send_data({"comparison_url": "/compare", **section_catalog()})
             return
         elif url.path in ("/api/parents", "/api/case", "/api/export"):
             state = runs.snapshot(query.get("run", ""))

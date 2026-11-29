@@ -13,6 +13,8 @@ let shownCase = null;
 let selectedSinglet = null;
 let pollTimer;
 let searchTimer;
+const browserTester = document.documentElement.hasAttribute("data-browser-runner")
+  ? await import("./browser-client.js") : null;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -22,6 +24,7 @@ function element(tag, text, className) {
 }
 
 async function api(path, params = {}, body) {
+  if (browserTester) return browserTester.request(path, params, body);
   const url = new URL(path, location.origin);
   url.search = new URLSearchParams(params);
   const options = body === undefined ? {} : {
@@ -232,7 +235,7 @@ function updateOverview() {
   if (summary) {
     $("stats-body").replaceChildren(summaryTable(summary, "All cases"));
     if (filtered) $("stats-body").append(summaryTable(filtered, "Cases without a *1+0 child"));
-    $("export").href = "/api/export?run=" + encodeURIComponent(run.id);
+    $("export").href = run.export_url ?? "/api/export?run=" + encodeURIComponent(run.id);
   }
 }
 
@@ -656,6 +659,7 @@ $("structure-tab").onclick = () => selectTab(false);
 $("json-tab").onclick = () => selectTab(true);
 
 try {
+  if (browserTester) $("status").textContent = "Loading Python…";
   sectionCatalog = await api("/api/section-options");
   $("compare").hidden = !sectionCatalog.comparison_url;
   buildRuleControls();

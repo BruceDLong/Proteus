@@ -54,6 +54,21 @@ OPERATIONS = {
 }
 
 
+def run_settings(args):
+    op, start, end, ghosts = (args.get(k) for k in ("operation", "start", "end", "ghosts"))
+    if (op not in OPERATIONS or type(start) is not int or type(end) is not int
+            or not 1 <= start <= end or type(ghosts) is not bool):
+        raise ValueError("Choose an operation and whole sizes with 1 ≤ start ≤ end.")
+    return op, start, end, ghosts
+
+
+def section_catalog():
+    return {"presets": {name: rule.record() for name, rule in CONCAT_PRESETS.items()},
+            "shared_first_presets": {name: rule.record() for name, rule in SHARED_FIRST_PRESETS.items()},
+            "operations": {name: rule.options.record() for name, rule in OPERATIONS.items()
+                           if isinstance(rule, SectionDecomposition)}}
+
+
 def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None):
     rules = OPERATIONS[operation]
     if isinstance(rules, SectionDecomposition):

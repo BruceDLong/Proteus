@@ -4,8 +4,12 @@ const progress = document.getElementById("progress");
 const metricCount = table.tHead.rows[0].cells.length - 1;
 const presets = [];
 const number = new Intl.NumberFormat();
+const browserTester = document.documentElement.hasAttribute("data-browser-runner")
+  ? await import("./browser-client.js") : null;
 
-async function request(path, options) {
+async function request(path, body) {
+  if (browserTester) return browserTester.request(path, {}, body);
+  const options = body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) throw Error(data.error || response.statusText);
@@ -70,8 +74,7 @@ async function compare() {
     preset.message.textContent = "Running…";
     try {
       preset.summary = await request("/api/preset-summary", {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({operation: preset.operation, preset: preset.name, start, end, ghosts: ghosts === "true"})
+        operation: preset.operation, preset: preset.name, start, end, ghosts: ghosts === "true"
       });
       showStats(preset);
     } catch (error) {

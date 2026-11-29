@@ -6021,3 +6021,13 @@ window requests one tester summary at a time. It can display either the full
 run or the subtotal without a `*1+0` child from that same summary. The
 comparison uses the CLI's summary-only output so browsing a case or exporting
 the main run can continue while the table fills.
+
+### Publish the explorer with browser-side Python
+
+The public explorer serves the reviewed Python sources and a downloadable ZIP
+under `infonApps/assets/`. The page runs the same `run_tests` generator in a
+dedicated browser worker using a pinned, self-hosted Python runtime. The desktop
+server owns one shared run and can launch CLI processes, so it remains a
+localhost tool. Visitors can inspect cases, export JSONL and compare presets
+using their own device. IndexedDB holds the latest completed run when browser
+storage is available. [Build and page integration](../../theory/infonTester/public-explorer.md)
