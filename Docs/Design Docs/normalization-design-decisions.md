@@ -6031,3 +6031,12 @@ server owns one shared run and can launch CLI processes, so it remains a
 localhost tool. Visitors can inspect cases, export JSONL and compare presets
 using their own device. IndexedDB holds the latest completed run when browser
 storage is available. [Build and page integration](../../theory/infonTester/public-explorer.md)
+
+The opening example uses shared-first cuts through size 6. The form previews
+the number of cases for the selected operation and range. The overview labels
+the settings that produced the displayed cases even after the form changes.
+Sizes 1–24 give 4,900 shared-first cuts and 4,600 concatenated cuts. Whole
+cosets are retired from the operation menu. Their 33,564,024 ordered
+allocations through size 24 are still reproducible with the CLI, and saved
+results remain readable in the inspector. The preview counts possible splits.
+The Python tester still builds and inspects every child in the run.

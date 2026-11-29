@@ -4,6 +4,7 @@ const sides = ["left", "right"];
 let sectionCatalog;
 const capitalize = word => word[0].toUpperCase() + word.slice(1);
 let run = null;
+let runCaseCount;
 let parent = null;
 let caseIndex = 0;
 let parentOffset = 0;
@@ -149,6 +150,39 @@ function applyPreset(operation, name) {
   showRules(operation, presetsFor(operation)[name]);
 }
 
+// This predicts the number of splits only. Every child and verdict still comes from Python.
+// Return a lower bound for enormous runs so live edits always give a prompt answer.
+const previewLimit = 100_000_000;
+function caseCount(operation, start, end) {
+  if (end > previewLimit) return Infinity;
+  let total = 0;
+  for (let size = start; size <= end; size++) {
+    if (operation === "multiplicativeDecompose") {
+      for (let factor = 1; factor * factor <= size; factor++) {
+        if (size % factor === 0) total += size * (factor * factor === size ? 1 : 2);
+      }
+    } else {
+      // Every parent value has one case per cut along its traversal.
+      total += size * (operation === "additivePrefixDecompose" ? size : size - 1);
+    }
+    if (total > previewLimit) return Infinity;
+  }
+  return total;
+}
+
+function updatePreview() {
+  const start = $("start").valueAsNumber, end = $("end").valueAsNumber;
+  const preview = $("case-preview");
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
+    preview.textContent = "";
+    return;
+  }
+  const operation = $("operation").value;
+  const count = caseCount(operation, start, end);
+  const amount = Number.isFinite(count) ? number(count) : "over " + number(previewLimit);
+  preview.textContent = "Selected run · " + amount + (count === 1 ? " case" : " cases");
+}
+
 function empty(title, message) {
   $("case").hidden = true;
   $("empty").hidden = false;
@@ -212,7 +246,8 @@ function updateOverview() {
   const states = {running: "Running", stopping: "Stopping", complete: "Complete",
                   error: "Failed", cancelled: "Stopped"};
   $("status").dataset.state = run.status;
-  $("status").textContent = busy ? states[run.status] + " · " + number(run.count) + " cases indexed" : states[run.status];
+  const progress = number(run.count) + (Number.isFinite(runCaseCount) ? " of " + number(runCaseCount) : "") + " cases";
+  $("status").textContent = busy || run.status === "cancelled" ? states[run.status] + " · " + progress : states[run.status];
   $("run").hidden = busy;
   $("cancel").hidden = !busy;
   $("cancel").disabled = run.status === "stopping";
@@ -254,12 +289,24 @@ async function observe(snapshot, preferred) {
     $("parents").replaceChildren();
     $("search").value = "";
     $("filter").value = "all";
-    // Older runs may name a concatenated preset as their operation.
-    $("operation").value = run.operation.startsWith("additiveConcat") ? "additiveConcatDecompose" : run.operation;
-    $("start").value = run.start;
-    $("end").value = run.end;
-    $("ghosts").checked = run.ghosts;
-    showRules(run.operation, run.section_options ?? run.summary?.section_options ?? sectionCatalog.operations[run.operation]);
+    // Older runs may use a former operation or name a concatenated preset.
+    const operation = run.operation.startsWith("additiveConcat") ? "additiveConcatDecompose" : run.operation;
+    const option = Array.from($("operation").options).find(item => item.value === operation);
+    const name = option?.text ?? (operation === "additiveDecompose" ? "Additive · whole cosets" : operation);
+    runCaseCount = run.summary?.total_tests ?? (option && caseCount(operation, run.start, run.end));
+    $("run-settings").textContent = name + " · Sizes " + run.start + "–" + run.end + " · Ghosts " + (run.ghosts ? "on" : "off");
+    $("run-settings").hidden = false;
+    if (option) {
+      $("operation").value = operation;
+      $("start").value = run.start;
+      $("end").value = run.end;
+      $("ghosts").checked = run.ghosts;
+      showRules(operation, run.section_options ?? run.summary?.section_options ?? sectionCatalog.operations[operation]);
+    } else {
+      $("config").reset();
+      applyPreset($("operation").value, "mixed");
+    }
+    updatePreview();
     showError("");
   }
   updateOverview();
@@ -286,6 +333,7 @@ function selectedRange() {
 
 async function launch(event, preferred) {
   event?.preventDefault();
+  if (event && $("run").disabled) return;
   const range = selectedRange();
   if (!range) return;
   $("run").disabled = true;
@@ -668,16 +716,27 @@ try {
     if (sectionCatalog.operations[operation]) {
       applyPreset(operation, operation === "additivePrefixDecompose" ? "mixed" : "crossing-reassignment");
     } else showRules(operation);
+    updatePreview();
   };
   $("section-options").onchange = event => {
     if (event.target !== $("preset")) return updateRuleControls();
     applyPreset($("operation").value, $("preset").value);
+    updatePreview();
   };
   for (const id of ["start", "end", "ghosts"]) {
-    $(id).addEventListener("input", () => { if (!$("section-options").hidden) updateRuleControls(); });
+    $(id).addEventListener("input", () => {
+      if (!$("section-options").hidden) updateRuleControls();
+      updatePreview();
+    });
   }
   const current = await api("/api/status");
   // The opening example uses a real run. Refreshing reconnects to the latest run.
-  if (current.status === "idle") await launch(null, "*6+2");
-  else await observe(current, "*6+2");
+  if (current.status === "idle") {
+    // Always open with the bounded example, even if the browser restored old form fields.
+    $("config").reset();
+    applyPreset($("operation").value, "mixed");
+    updatePreview();
+    await launch(null, "*6+2");
+  } else await observe(current, "*6+2");
+  $("run").disabled = false;
 } catch (error) { showError(error.message); }
