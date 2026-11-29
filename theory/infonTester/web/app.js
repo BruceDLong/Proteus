@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const number = value => value.toLocaleString();
 const sides = ["left", "right"];
+const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid"];
 const capitalize = word => word[0].toUpperCase() + word.slice(1);
 let run = null;
 let parent = null;
@@ -94,7 +95,7 @@ function updateOverview() {
   $("cancel").hidden = !busy;
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
-  $("sum-filter").hidden = !["additivePrefixDecompose", "additiveConcatDecompose"].includes(run.operation);
+  $("sum-filter").hidden = run.operation !== "additivePrefixDecompose" && !concatOperations.includes(run.operation);
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   const filtered = summary?.without_singleton_children;
@@ -347,7 +348,7 @@ function childCard(row, side) {
   } else if (row.operation === "additivePrefixDecompose") {
     assignment = side === "left" ? "Prefix length " + split
                                   : "Shared singlet " + row.parent.frame[0] + " · suffix length " + (split - 1);
-  } else if (row.operation === "additiveConcatDecompose") {
+  } else if (concatOperations.includes(row.operation)) {
     assignment = (side === "left" ? "Prefix length " : "Suffix length ") + split;
   }
   card.append(head, element("strong", child.infon, "infon"), element("p", assignment, "assign"));

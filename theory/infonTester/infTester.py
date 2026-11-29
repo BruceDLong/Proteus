@@ -4,6 +4,7 @@
     python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
+    python3 theory/infonTester/infTester.py additiveConcatRepairInvalid --end-size 24 --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
@@ -22,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 import json
 
 import additive_concat_decompose
+import additive_concat_repair
 import additive_decompose
 import additive_prefix_decompose
 import multiplicative_decompose
@@ -32,6 +34,7 @@ OPERATIONS = {
     "additiveDecompose": additive_decompose,
     "additivePrefixDecompose": additive_prefix_decompose,
     "additiveConcatDecompose": additive_concat_decompose,
+    "additiveConcatRepairInvalid": additive_concat_repair,
     "multiplicativeDecompose": multiplicative_decompose,
 }
 

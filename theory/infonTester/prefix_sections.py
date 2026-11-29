@@ -1,6 +1,6 @@
 """Child frames, cycle closures, and sum check for the additive prefix experiments."""
 
-from infon_ghosts import project_child
+from infon_ghosts import Projection, project_child
 from infon_model import Infon, place_traversal
 
 
@@ -37,29 +37,32 @@ def prefix_slot_links(parent, child_size):
     return links
 
 
-def project_sections(parent, prefix, suffix, apply_ghosts):
-    # Read one turn of the same parent frame starting at the right child's
-    # first singlet. Crossing parent slot zero during this turn is ordinary.
-    start = parent.frame.index(suffix[0])
-    right_frame = parent.frame[start:] + parent.frame[:start]
-    left = inherited_child(parent, prefix, parent.frame)
-    right = inherited_child(parent, suffix, right_frame)
+def repair_if_invalid(parent, selected, apply_ghosts):
+    """Keep a valid inherited child. Plan forward moves only for an invalid one."""
+    # One inherited turn starts at this child's first selected singlet.
+    start = parent.frame.index(selected[0])
+    frame = parent.frame[start:] + parent.frame[:start]
+    inherited = inherited_child(parent, selected, frame)
+    if inherited.isValid():
+        return Projection(inherited, ())
 
+    # Count wraps on the selected walk in inherited frame order, including
+    # its closing edge. This rule uses only this child's selected singlets.
+    rank = {s: i for i, s in enumerate(inherited.frame)}
+    wraps = sum(rank[b] < rank[a] for a, b in zip(selected, selected[1:] + selected[:1]))
+    plan = place_traversal(selected, rotated_slots(len(selected), wraps))
+    cycles = plan.cycles if apply_ghosts else inherited.cycles
+    return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start)
+
+
+def project_sections(parent, prefix, suffix, apply_ghosts):
     # The earlier experiment projects the prefix even when its inherited
     # reading is valid. This can change its closures without moving a singlet.
+    left = inherited_child(parent, prefix, parent.frame)
     left_plan = place_traversal(prefix, prefix_slot_links(parent, len(prefix)))
-    right_plan = right
-    if not right.isValid():
-        # Count frame wraps on the selected walk, including its closing edge.
-        rank = {s: i for i, s in enumerate(right.frame)}
-        wraps = sum(rank[b] < rank[a] for a, b in zip(suffix, suffix[1:] + suffix[:1]))
-        right_plan = place_traversal(suffix, rotated_slots(len(suffix), wraps))
-
-    def project(raw, plan, frame, start_slot=0):
-        cycles = plan.cycles if apply_ghosts else raw.cycles
-        return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start_slot)
-
-    return project(left, left_plan, parent.frame), project(right, right_plan, right_frame, start)
+    cycles = left_plan.cycles if apply_ghosts else left.cycles
+    return (project_child(parent.frame, cycles, left_plan.frame, apply_ghosts),
+            repair_if_invalid(parent, suffix, apply_ghosts))
 
 
 def check_sum(parent, left, right):

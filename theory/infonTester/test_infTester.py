@@ -3,6 +3,7 @@
 import unittest
 
 import additive_concat_decompose as concat
+import additive_concat_repair as concat_repair
 import additive_decompose as additive
 import additive_prefix_decompose as prefix
 import multiplicative_decompose as product
@@ -143,6 +144,33 @@ class SingletTests(unittest.TestCase):
         self.assertEqual([(m.singlet, m.source, m.target) for m in repaired.moves_needed],
                          [(b, 7, 13), (f, 5, 17)])
         self.assertEqual(concat.check_sum(parent, left.infon, repaired.infon)["status"], "correct")
+
+    def test_concat_repair_keeps_valid_frames_and_closures_even_when_the_sum_fails(self):
+        # First cut has the singleton from case 17. The second cut has a
+        # valid reading of one on each side, exceeding the parent reading.
+        for value, cut, expected in ((2, 3, (2, 0)), (1, 2, (1, 1))):
+            parent = Infon.from_size_value(4, value, make_frame(4))
+            split = {"left": cut, "right": 4 - cut}
+            inherited = concat.decompose(parent, split, False)
+            children = concat_repair.decompose(parent, split, True)
+            for child, raw, reading in zip(children, inherited, expected):
+                self.assertEqual(child.infon, raw.infon)
+                self.assertEqual(child.infon.getValue(), reading)
+                self.assertEqual(child.moves_needed, ())
+
+    def test_concat_repair_lifts_both_invalid_halves_using_their_own_origins(self):
+        parent = Infon.from_size_value(8, 3, make_frame(8))
+        split = {"left": 4, "right": 4}
+        raw = concat_repair.decompose(parent, split, False)
+        repaired = concat_repair.decompose(parent, split, True)
+        expected_moves = ([(3, 11), (1, 17)], [(7, 15), (5, 21)])
+        for before, after, moves in zip(raw, repaired, expected_moves):
+            self.assertIsNone(before.infon.getValue())
+            self.assertEqual(after.infon.getValue(), 2)
+            self.assertEqual(before.infon.traversal(), after.infon.traversal())
+            self.assertEqual(before.moves_needed, after.moves_needed)
+            self.assertEqual([(m.source, m.target) for m in after.moves_needed], moves)
+        self.assertEqual(concat_repair.check_sum(parent, repaired[0].infon, repaired[1].infon)["status"], "incorrect")
 
     def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
         parent = Infon.from_size_value(5, 2, make_frame(5))

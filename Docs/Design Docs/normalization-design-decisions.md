@@ -5807,3 +5807,18 @@ The sum check reads both completed children. For child sizes `k` and `n - k`,
 the largest possible sum of their readings is `(k - 1) + (n - k - 1) = n - 2`.
 Thus a parent reading `n - 1` already gives a counterexample. The middle cut
 of `*6+5` yields two valid `*3+2` children with a combined reading of four.
+
+### Repair invalid inherited children on both sides
+
+`additiveConcatRepairInvalid` uses the same cuts and sum check as
+`additiveConcatDecompose`. Each child keeps a valid inherited frame and
+its cycle closures. For an invalid child, the original suffix rule counts
+frame wraps on its selected traversal and places those same singlets in the
+resulting slot order. With ghosts off, the tester displays the inherited
+structure and reports the planned moves. The sum is read after both children
+have been constructed.
+
+For `*4+2` cut after three singlets, the valid inherited left child reads
+two and the singleton reads zero. The new mode keeps both. For `*8+3` cut
+in half, both inherited children are invalid. Each repair yields `*4+2`,
+and the sum check records the mismatch.
