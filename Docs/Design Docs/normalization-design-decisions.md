@@ -5747,6 +5747,10 @@ coset allocation already has the desired frame order and needs zero moves.
 The run overview counts each split once if either child needs a move. It
 shows the total planned singlet moves separately, so a split with moves on
 both sides contributes one case and can contribute several moves.
+The overview also reports the same case statistics for splits in which
+neither complete child reads `*1+0`. Both rows use the same emitted records.
+A larger zero-valued child qualifies for the second row. The full run and
+its export include every tested split.
 
 The [local explorer](../../theory/infonTester/explorer.py) invokes the CLI on
 each run and indexes its JSON lines in a temporary SQLite database. Parent

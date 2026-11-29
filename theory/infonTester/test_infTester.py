@@ -8,7 +8,7 @@ import additive_prefix_decompose as prefix
 import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
-from infTester import run_tests
+from infTester import OPERATIONS, run_tests
 
 
 class SingletTests(unittest.TestCase):
@@ -190,6 +190,41 @@ class SingletTests(unittest.TestCase):
             example = next(row for row in moved if row["parent"]["infon"] == "*8+3" and row["split"]["left"] == 4)
             self.assertEqual(len(example["left"]["ghost_moves_needed"]), 1)
             self.assertEqual(len(example["right"]["ghost_moves_needed"]), 2)
+
+    def test_stats_without_singleton_children_match_the_retained_records(self):
+        for operation in OPERATIONS:
+            for ghosts in (False, True):
+                with self.subTest(operation=operation, ghosts=ghosts):
+                    *cases, summary = run_tests(operation, 1, 8, ghosts)
+                    kept = [r for r in cases if len(r["left"]["frame"]) > 1 and len(r["right"]["frame"]) > 1]
+                    stats = summary["without_singleton_children"]
+                    self.assertGreater(len(kept), 0)
+                    self.assertLess(len(kept), len(cases))
+                    self.assertEqual(stats["total_tests"], len(kept))
+                    self.assertEqual(stats["tests_needing_ghosts"], sum(
+                        bool(r["left"]["ghost_moves_needed"] or r["right"]["ghost_moves_needed"]) for r in kept))
+                    for side in ("left", "right"):
+                        counts = stats[side]
+                        for status in ("correct", "incorrect", "invalid"):
+                            self.assertEqual(counts[status], sum(r[side]["status"] == status for r in kept))
+                        moves = [len(r[side]["ghost_moves_needed"]) for r in kept]
+                        self.assertEqual(counts["tests_needing_ghosts"], sum(n > 0 for n in moves))
+                        self.assertEqual(counts["ghost_operations_needed"], sum(moves))
+                        self.assertEqual(counts["ghost_operations_applied"], sum(moves) if ghosts else 0)
+                    if "sum_check" in kept[0]:
+                        for status in ("correct", "incorrect", "invalid"):
+                            self.assertEqual(stats["sum_checks"][status], sum(
+                                r["sum_check"]["status"] == status for r in kept))
+                    else:
+                        self.assertNotIn("sum_checks", stats)
+
+    def test_two_singleton_children_exclude_the_case_only_once(self):
+        case, summary = run_tests("additivePrefixDecompose", 1, 1)
+        self.assertEqual((case["left"]["infon"], case["right"]["infon"]), ("*1+0", "*1+0"))
+        self.assertEqual(summary["total_tests"], 1)
+        filtered = summary["without_singleton_children"]
+        self.assertEqual(filtered["total_tests"], 0)
+        self.assertEqual(filtered["sum_checks"], {"correct": 0, "incorrect": 0, "invalid": 0})
 
 
 if __name__ == "__main__":

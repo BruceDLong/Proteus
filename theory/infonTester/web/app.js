@@ -43,8 +43,9 @@ function empty(title, message) {
   $("empty").replaceChildren(element("h3", title), element("p", message));
 }
 
-function summaryTable(summary) {
+function summaryTable(summary, label) {
   const table = element("table");
+  table.append(element("caption", label));
   const headings = element("tr");
   for (const title of ["Measure", "Left", "Right"]) headings.append(element("th", title));
   table.append(headings);
@@ -58,7 +59,28 @@ function summaryTable(summary) {
     row.append(element("th", label), ...sides.map(side => element("td", number(summary[side][key]))));
     table.append(row);
   }
-  $("stats-body").replaceChildren(table);
+  return table;
+}
+
+function renderStatsRow(prefix, summary, count) {
+  const cell = name => $(prefix + name);
+  cell("total").textContent = number(count);
+  const sums = summary?.sum_checks;
+  cell("sum-summary").hidden = !sums;
+  if (sums) {
+    cell("sum-summary").replaceChildren(element("strong", "Child sums"),
+      element("span", number(sums.correct) + " match"),
+      element("span", number(sums.incorrect) + " mismatch"),
+      element("span", number(sums.invalid) + " unreadable"));
+  }
+  for (const side of sides) {
+    const stats = summary?.[side];
+    cell(side + "-correct").textContent = stats ? number(stats.correct) : "—";
+    cell(side + "-other").textContent = "Incorrect " + (stats ? number(stats.incorrect) : "—") +
+                                    " · Invalid " + (stats ? number(stats.invalid) : "—");
+  }
+  cell("ghost-cases").textContent = summary?.tests_needing_ghosts != null ? number(summary.tests_needing_ghosts) : "—";
+  cell("moves").textContent = summary ? number(summary.left.ghost_operations_needed + summary.right.ghost_operations_needed) : "—";
 }
 
 function updateOverview() {
@@ -72,29 +94,20 @@ function updateOverview() {
   $("cancel").hidden = !busy;
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
-  $("total").textContent = number(run.count);
   $("sum-filter").hidden = !["additivePrefixDecompose", "additiveConcatDecompose"].includes(run.operation);
-  const sums = summary?.sum_checks;
-  $("sum-summary").hidden = !sums;
-  if (sums) {
-    $("sum-summary").replaceChildren(element("strong", "Child sums"),
-      element("span", number(sums.correct) + " match"),
-      element("span", number(sums.incorrect) + " mismatch"),
-      element("span", number(sums.invalid) + " unreadable"));
-  }
+  renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
-  for (const side of sides) {
-    const stats = summary?.[side];
-    $(side + "-correct").textContent = stats ? number(stats.correct) : "—";
-    $(side + "-other").textContent = "Incorrect " + (stats ? number(stats.incorrect) : "—") +
-                                    " · Invalid " + (stats ? number(stats.invalid) : "—");
+  const filtered = summary?.without_singleton_children;
+  $("filtered-overview").hidden = !filtered;
+  if (filtered) {
+    renderStatsRow("filtered-", filtered, filtered.total_tests);
+    $("filtered-excluded").textContent = "Cases excluded · " + number(summary.total_tests - filtered.total_tests);
   }
-  $("ghost-cases").textContent = summary?.tests_needing_ghosts != null ? number(summary.tests_needing_ghosts) : "—";
-  $("moves").textContent = summary ? number(summary.left.ghost_operations_needed + summary.right.ghost_operations_needed) : "—";
   $("stats").hidden = !summary;
   $("export").hidden = !summary;
   if (summary) {
-    summaryTable(summary);
+    $("stats-body").replaceChildren(summaryTable(summary, "All cases"));
+    if (filtered) $("stats-body").append(summaryTable(filtered, "Cases without a *1+0 child"));
     $("export").href = "/api/export?run=" + encodeURIComponent(run.id);
   }
 }

@@ -14,10 +14,11 @@ Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
 at a later occurrence in the repeated parent frame, however many turns away.
 The summary counts a case once when either child needs one or more moves.
+The without_singleton_children summary excludes cases where either child reads *1+0.
 """
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 
 import additive_concat_decompose
@@ -58,6 +59,31 @@ class Stats:
                 self.ghost_operations_applied += len(moves)
 
 
+@dataclass
+class CaseStats:
+    total_tests: int = 0
+    tests_needing_ghosts: int = 0
+    left: Stats = field(default_factory=Stats)
+    right: Stats = field(default_factory=Stats)
+    sum_checks: dict = field(default_factory=lambda: dict(correct=0, incorrect=0, invalid=0))
+
+    def record(self, case):
+        self.total_tests += 1
+        left, right = case["left"], case["right"]
+        if left["ghost_moves_needed"] or right["ghost_moves_needed"]:
+            self.tests_needing_ghosts += 1
+        for child, stats in ((left, self.left), (right, self.right)):
+            stats.record(child["status"], child["ghost_moves_needed"], case["ghosts"])
+        if "sum_check" in case:
+            self.sum_checks[case["sum_check"]["status"]] += 1
+
+    def summary(self, with_sums):
+        counts = asdict(self)
+        if not with_sums:
+            del counts["sum_checks"]
+        return counts
+
+
 def describe(infon):
     return {
         "infon": infon.stringify(),
@@ -72,23 +98,19 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
         raise ValueError("require 1 <= start size <= end size")
     rules = OPERATIONS[operation]
     check_sum = getattr(rules, "check_sum", None)
-    stats = {"left": Stats(), "right": Stats()}
-    sum_checks = {"correct": 0, "incorrect": 0, "invalid": 0}
-    total = parents_without_splits = 0
-    tests_needing_ghosts = 0
+    all_cases = CaseStats()
+    without_singletons = CaseStats()
+    parents_without_splits = 0
     for size in range(start_size, end_size + 1):
         frame = make_frame(size)
         for value in range(size):
             parent = Infon.from_size_value(size, value, frame)
             parent_record = describe(parent)
-            before = total
+            before = all_cases.total_tests
             for split in rules.splits(parent):
-                total += 1
-                record = {"type": "test", "test": total, "operation": operation,
+                record = {"type": "test", "test": all_cases.total_tests + 1, "operation": operation,
                           "ghosts": apply_ghosts, "parent": parent_record, "split": split}
                 left, right = rules.decompose(parent, split, apply_ghosts)
-                if left.moves_needed or right.moves_needed:
-                    tests_needing_ghosts += 1
                 for side, projection in (("left", left), ("right", right)):
                     child = projection.infon
                     if not child.isValid():
@@ -98,7 +120,6 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                     else:
                         status = "incorrect"
                     moves = projection.moves_needed
-                    stats[side].record(status, moves, apply_ghosts)
                     record[side] = {
                         **describe(child), "status": status,
                         "ghost_moves_needed": [
@@ -107,20 +128,19 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                         ],
                     }
                 if check_sum is not None:
-                    check = check_sum(parent, left.infon, right.infon)
-                    record["sum_check"] = check
-                    sum_checks[check["status"]] += 1
+                    record["sum_check"] = check_sum(parent, left.infon, right.infon)
+                all_cases.record(record)
+                # Compare the whole child's structural reading. A self-link
+                # inside a larger infon can also occur in a retained case.
+                if record["left"]["infon"] != "*1+0" and record["right"]["infon"] != "*1+0":
+                    without_singletons.record(record)
                 yield record
-            if total == before:
+            if all_cases.total_tests == before:
                 parents_without_splits += 1
-    summary = {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
-               "start_size": start_size, "end_size": end_size, "total_tests": total,
-               "parents_without_splits": parents_without_splits,
-               "left": asdict(stats["left"]), "right": asdict(stats["right"])}
-    if check_sum is not None:
-        summary["sum_checks"] = sum_checks
-    summary["tests_needing_ghosts"] = tests_needing_ghosts
-    yield summary
+    with_sums = check_sum is not None
+    yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
+           "start_size": start_size, "end_size": end_size, "parents_without_splits": parents_without_splits,
+           **all_cases.summary(with_sums), "without_singleton_children": without_singletons.summary(with_sums)}
 
 
 def main():
