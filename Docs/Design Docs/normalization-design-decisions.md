@@ -5750,3 +5750,9 @@ each run and indexes its JSON lines in a temporary SQLite database. Parent
 searches and split navigation retrieve slices of that run so a large sweep
 does not require loading every case into the browser. The cycle diagrams use
 the identities, frame order, and child membership emitted by Python.
+
+The inspector pairs each frame with its stored value traversal. Cycle
+boundaries stay visible in the value row, and each closing edge returns to
+the cycle's first entry without adding a slot. Selecting a parent-local
+singlet label traces that identity across both rows of all three infons.
+Local slot numbers can differ between views, especially after a ghost move.

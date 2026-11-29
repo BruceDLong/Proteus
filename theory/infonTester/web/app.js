@@ -8,6 +8,8 @@ let caseIndex = 0;
 let parentOffset = 0;
 let parentRequest = 0;
 let caseRequest = 0;
+let shownCase = null;
+let selectedSinglet = null;
 let pollTimer;
 let searchTimer;
 
@@ -94,6 +96,7 @@ async function observe(snapshot, preferred) {
   const changed = run?.id !== snapshot.id;
   run = snapshot;
   if (changed) {
+    shownCase = null;
     parentRequest++;
     caseRequest++;
     parent = null;
@@ -208,8 +211,67 @@ async function loadCase(index) {
   } catch (error) { if (request === caseRequest) showError(error.message); }
 }
 
-const colors = {left: "#7056b2", right: "#177966", both: "#94662e", neither: "#64717a"};
 const names = {left: "Left", right: "Right", both: "Shared", neither: "Unselected"};
+
+function singletButton(id, description) {
+  const button = element("button", String(id), "singlet");
+  button.type = "button";
+  button.dataset.singlet = id;
+  button.title = description;
+  button.setAttribute("aria-label", description);
+  return button;
+}
+
+function viewRows(view, name) {
+  const scroll = element("div", undefined, "view-scroll");
+  const table = element("table", undefined, "view-rows");
+  table.setAttribute("aria-label", name + " singlet views");
+  function addRow(label, groups) {
+    const row = table.insertRow();
+    const heading = element("th", label);
+    heading.scope = "row";
+    row.append(heading);
+    let slot = 0;
+    for (const [group, ids] of groups.entries()) {
+      for (const [offset, id] of ids.entries()) {
+        const cell = row.insertCell();
+        if (group > 0 && offset === 0) cell.className = "cycle-start";
+        let description = name + " " + label.toLowerCase() + " slot " + slot + ", singlet " + id;
+        if (label === "Value view") description += ", cycle " + group;
+        cell.append(singletButton(id, description));
+        slot++;
+      }
+    }
+  }
+  addRow("Frame", [view.frame]);
+  addRow("Value view", view.cycles);
+  scroll.append(table);
+  return scroll;
+}
+
+function updateTrace(id) {
+  selectedSinglet = id;
+  for (const button of $("structure").querySelectorAll("button[data-singlet]")) {
+    button.setAttribute("aria-pressed", String(id !== null && button.dataset.singlet === String(id)));
+  }
+  $("clear-trace").hidden = id === null;
+  const status = $("trace-status");
+  if (id === null) {
+    status.textContent = "Select a singlet to see its zero-based slots. Vertical bars separate value cycles.";
+    return;
+  }
+  status.replaceChildren(element("strong", "Singlet " + id));
+  const slots = order => order.flatMap((label, slot) => label === id ? [slot] : []);
+  for (const role of ["parent", ...sides]) {
+    const view = shownCase[role];
+    const frame = slots(view.frame);
+    const value = slots(view.cycles.flat());
+    const where = frame.length || value.length
+      ? "frame " + (frame.join(", ") || "—") + " · value " + (value.join(", ") || "—")
+      : "absent";
+    status.append(element("span", capitalize(role) + " · " + where));
+  }
+}
 
 function cycleFigure(cycle, index, memberships) {
   // A closed orbit per actual value cycle. Arrows follow array order and the
@@ -223,9 +285,10 @@ function cycleFigure(cycle, index, memberships) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = canvas.height = Math.ceil(size * dpr);
   canvas.style.width = canvas.style.height = size + "px";
-  canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", "Cycle " + index + ": " + cycle.concat(cycle[0]).join(" → "));
-  figure.append(canvas, element("figcaption", "Cycle " + index));
+  canvas.setAttribute("aria-hidden", "true");
+  const orbit = element("div", undefined, "orbit");
+  orbit.append(canvas);
+  figure.append(orbit, element("figcaption", "Cycle " + index));
   const ctx = canvas.getContext("2d");
   ctx.scale(dpr, dpr);
   ctx.lineWidth = 1.8;
@@ -242,12 +305,11 @@ function cycleFigure(cycle, index, memberships) {
     ctx.beginPath(); ctx.moveTo(4.5, 0); ctx.lineTo(-3, -3.5); ctx.lineTo(-3, 3.5); ctx.closePath();
     ctx.fillStyle = "#647367"; ctx.fill();
     ctx.restore();
-    const x = center + radius * Math.cos(angle), y = center + radius * Math.sin(angle);
-    const label = String(cycle[i]);
-    ctx.beginPath(); ctx.arc(x, y, 12, 0, 2 * Math.PI);
-    ctx.fillStyle = colors[memberships.get(cycle[i])]; ctx.fill();
-    ctx.fillStyle = "white"; ctx.font = "600 " + (label.length > 2 ? 9 : 12) + "px monospace";
-    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(label, x, y + 0.5);
+    const button = singletButton(cycle[i], "Parent cycle " + index + ", singlet " + cycle[i]);
+    button.classList.add(memberships.get(cycle[i]));
+    button.style.left = center + radius * Math.cos(angle) + "px";
+    button.style.top = center + radius * Math.sin(angle) + "px";
+    orbit.append(button);
   }
   return figure;
 }
@@ -261,9 +323,9 @@ function childCard(row, side) {
   const assignment = Array.isArray(split) ? "Parent cycle" + (split.length === 1 ? " " : "s ") + split.join(", ")
                                           : "Section size " + split;
   card.append(head, element("strong", child.infon, "infon"), element("p", assignment, "assign"));
+  card.append(viewRows(child, capitalize(side) + " child"));
   const entries = element("dl");
   const field = (key, text) => entries.append(element("dt", key), element("dd", text));
-  field("Frame", "[" + child.frame.join(", ") + "]");
   // Show the actual edge used to start getValue(), even if a later edge
   // fails validation. The displayed infon and verdict always come from Python.
   const origin = child.frame[0];
@@ -285,8 +347,12 @@ function childCard(row, side) {
 }
 
 function renderStructure(row) {
+  // Labels identify singlets within one parent's frame. Keep the trace when
+  // switching its splits, and start fresh for a different parent or run.
+  if (shownCase?.parent.infon !== row.parent.infon) selectedSinglet = null;
+  shownCase = row;
   $("parent-name").textContent = row.parent.infon;
-  $("parent-frame").textContent = "[" + row.parent.frame.join(", ") + "]";
+  $("parent-views").replaceChildren(viewRows(row.parent, "Parent"));
   const left = new Set(row.left.frame), right = new Set(row.right.frame);
   const memberships = new Map();
   for (const s of row.parent.frame) {
@@ -304,6 +370,7 @@ function renderStructure(row) {
   }
   $("plot").replaceChildren(...row.parent.cycles.map((cycle, i) => cycleFigure(cycle, i, memberships)));
   $("children").replaceChildren(...sides.map(side => childCard(row, side)));
+  updateTrace(selectedSinglet);
 }
 
 function selectTab(json) {
@@ -314,6 +381,11 @@ function selectTab(json) {
 }
 
 $("config").addEventListener("submit", launch);
+$("structure").addEventListener("click", event => {
+  const button = event.target.closest("button[data-singlet]");
+  if (button) updateTrace(Number(button.dataset.singlet));
+});
+$("clear-trace").onclick = () => updateTrace(null);
 $("cancel").onclick = async () => {
   try { await observe(await api("/api/cancel", {}, {id: run.id})); }
   catch (error) { showError(error.message); }
