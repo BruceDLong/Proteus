@@ -25,7 +25,8 @@ from prefix_sections import sum_diagnosis
 
 HERE = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript")}
+          "/app.js": ("app.js", "text/javascript"), "/compare": ("compare.html", "text/html"),
+          "/compare.js": ("compare.js", "text/javascript")}
 FILTERS = {
     "all": "1", "correct": "ls = 'correct' AND rs = 'correct'",
     "incorrect": "(ls = 'incorrect' OR rs = 'incorrect')",
@@ -38,6 +39,30 @@ FILTERS = {
     "reconstruction_mismatch": """(json_extract(line, '$.reconstruction.frame_matches') = 0 OR
                                    json_extract(line, '$.reconstruction.cycles_match') = 0)""",
 }
+
+
+def run_settings(args):
+    op, start, end, ghosts = (args.get(k) for k in ("operation", "start", "end", "ghosts"))
+    if (op not in OPERATIONS or type(start) is not int or type(end) is not int
+            or not 1 <= start <= end or type(ghosts) is not bool):
+        raise ValueError("Choose an operation and whole sizes with 1 ≤ start ≤ end.")
+    return op, start, end, ghosts
+
+
+def preset_summary(args):
+    """Run one named preset independently of the inspector and its case database."""
+    op, start, end, ghosts = run_settings(args)
+    preset = args.get("preset")
+    if op not in ("additivePrefixDecompose", "additiveConcatDecompose") or not isinstance(preset, str):
+        raise ValueError("Choose a named shared-first or concatenated preset.")
+    configured_operation(op, preset=preset)
+    result = subprocess.run([sys.executable, str(HERE / "infTester.py"), op,
+                             "--start-size", str(start), "--end-size", str(end), "--preset", preset,
+                             "--ghosts" if ghosts else "--no-ghosts", "--summary-only"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "The tester could not complete this preset.")
+    return json.loads(result.stdout)
 
 
 class Runs:
@@ -62,10 +87,7 @@ class Runs:
             return self.state.copy()
 
     def start(self, args):
-        op, start, end, ghosts = (args.get(k) for k in ("operation", "start", "end", "ghosts"))
-        if (op not in OPERATIONS or type(start) is not int or type(end) is not int
-                or not 1 <= start <= end or type(ghosts) is not bool):
-            raise ValueError("Choose an operation and whole sizes with 1 ≤ start ≤ end.")
+        op, start, end, ghosts = run_settings(args)
         rules = configured_operation(op, **args.get("section_options", {}))
         with self.lock:
             if self.worker and self.worker.is_alive():
@@ -185,6 +207,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/run":
                 self.send_data(runs.start(args), status=202)
                 return
+            if url.path == "/api/preset-summary":
+                self.send_data(preset_summary(args))
+                return
             if url.path == "/api/cancel":
                 runs.cancel(args.get("id"))
                 self.send_data(runs.snapshot())
@@ -197,7 +222,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(runs.snapshot())
             return
         elif url.path == "/api/section-options":
-            self.send_data({"presets": {k: v.record() for k, v in CONCAT_PRESETS.items()},
+            self.send_data({"comparison_url": "/compare",
+                            "presets": {k: v.record() for k, v in CONCAT_PRESETS.items()},
                             "shared_first_presets": {k: v.record() for k, v in SHARED_FIRST_PRESETS.items()},
                             "operations": {k: rules.options.record() for k, rules in OPERATIONS.items()
                                            if isinstance(rules, SectionDecomposition)}})

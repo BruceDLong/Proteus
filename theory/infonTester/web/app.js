@@ -272,17 +272,23 @@ async function observe(snapshot, preferred) {
   await loadParents(preferred);
 }
 
-async function launch(event, preferred) {
-  event?.preventDefault();
+function selectedRange() {
   const start = $("start").valueAsNumber, end = $("end").valueAsNumber;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
     showError("Enter whole sizes with the end size at least as large as the start size.");
-    return;
+    return null;
   }
+  return {start, end, ghosts: $("ghosts").checked};
+}
+
+async function launch(event, preferred) {
+  event?.preventDefault();
+  const range = selectedRange();
+  if (!range) return;
   $("run").disabled = true;
   showError("");
   try {
-    const params = {operation: $("operation").value, start, end, ghosts: $("ghosts").checked};
+    const params = {operation: $("operation").value, ...range};
     if (!$("section-options").hidden) params.section_options = selectedRules();
     await observe(await api("/api/run", {}, params), preferred);
   } catch (error) {
@@ -611,6 +617,16 @@ function selectTab(json) {
 }
 
 $("config").addEventListener("submit", launch);
+$("compare").onclick = () => {
+  const range = selectedRange();
+  if (!range) return;
+  showError("");
+  const url = new URL(sectionCatalog.comparison_url, location.origin);
+  url.search = new URLSearchParams(range);
+  const report = window.open(url, "_blank", "popup,width=1280,height=820");
+  if (report) report.opener = null;
+  else showError("Allow pop-ups for this explorer to open the comparison window.");
+};
 $("structure").addEventListener("click", event => {
   const button = event.target.closest("button[data-singlet]");
   if (button) updateTrace(Number(button.dataset.singlet));
@@ -641,6 +657,7 @@ $("json-tab").onclick = () => selectTab(true);
 
 try {
   sectionCatalog = await api("/api/section-options");
+  $("compare").hidden = !sectionCatalog.comparison_url;
   buildRuleControls();
   $("operation").onchange = () => {
     const operation = $("operation").value;

@@ -6012,3 +6012,12 @@ the section and first-return closures for inspecting inherited children with
 ghosts off. For example, cutting `*4+2` after one singlet gives the right
 child the cycle `(2,1,3)` under section closure and the cycles `(2)`, `(1,3)`
 under first return.
+
+### Compare the additive presets
+
+The explorer runs every named shared-first and concatenated preset over the
+same inclusive size range with the selected ghost setting. The comparison
+window requests one tester summary at a time. It can display either the full
+run or the subtotal without a `*1+0` child from that same summary. The
+comparison uses the CLI's summary-only output so browsing a case or exporting
+the main run can continue while the table fills.

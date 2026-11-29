@@ -220,6 +220,7 @@ def main():
     parser.add_argument("operation", choices=OPERATIONS)
     parser.add_argument("--start-size", type=int, default=1)
     parser.add_argument("--end-size", type=int, required=True)
+    parser.add_argument("--summary-only", action="store_true", help="run every case and print only the final summary")
     parser.add_argument("--ghosts", action=argparse.BooleanOptionalAction,
                         help="apply ghost moves (on by default when a preset is selected)")
     parser.add_argument("--preset", choices=sorted(SHARED_FIRST_PRESETS.keys() | CONCAT_PRESETS.keys()),
@@ -233,7 +234,8 @@ def main():
     options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy)
     try:
         for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts, **options):
-            print(json.dumps(record))
+            if not args.summary_only or record["type"] == "summary":
+                print(json.dumps(record))
     except ValueError as error:
         parser.error(str(error))
 

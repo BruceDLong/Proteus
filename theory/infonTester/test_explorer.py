@@ -30,12 +30,15 @@ class ExplorerTests(unittest.TestCase):
         with urlopen(self.base + path + "?" + urlencode(params)) as response:
             return response.read()
 
-    def run_range(self, operation, start, end, *, ghosts=False, **settings):
-        options = {"operation": operation, "start": start, "end": end, "ghosts": ghosts, **settings}
-        request = Request(self.base + "/api/run", data=json.dumps(options).encode(),
+    def post(self, path, options):
+        request = Request(self.base + path, data=json.dumps(options).encode(),
                           headers={"Content-Type": "application/json"})
         with urlopen(request) as response:
-            run = json.load(response)["id"]
+            return json.load(response)
+
+    def run_range(self, operation, start, end, *, ghosts=False, **settings):
+        options = {"operation": operation, "start": start, "end": end, "ghosts": ghosts, **settings}
+        run = self.post("/api/run", options)["id"]
         self.server.runs.worker.join(timeout=10)
         self.assertEqual(json.loads(self.request("/api/status"))["status"], "complete")
         return run
@@ -50,6 +53,30 @@ class ExplorerTests(unittest.TestCase):
         cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additiveDecompose",
                                        "--start-size", "6", "--end-size", "6"])
         self.assertEqual(self.request("/api/export", run=run), cli)
+
+    def test_comparison_uses_preset_summaries_and_preserves_current_cases(self):
+        run = self.run_range("additiveDecompose", 6, 6)
+        export = self.request("/api/export", run=run)
+        catalog = json.loads(self.request("/api/section-options"))
+        for op, presets in (("additivePrefixDecompose", catalog["shared_first_presets"]),
+                            ("additiveConcatDecompose", catalog["presets"])):
+            for name in presets:
+                for ghosts in (False, True):
+                    with self.subTest(op=op, preset=name, ghosts=ghosts):
+                        options = dict(operation=op, preset=name, start=3, end=6, ghosts=ghosts)
+                        actual = self.post("/api/preset-summary", options)
+                        self.assertEqual(actual, list(run_tests(op, 3, 6, ghosts, preset=name))[-1])
+        self.assertEqual(json.loads(self.request("/api/status"))["id"], run)
+        self.assertEqual(self.request("/api/export", run=run), export)
+
+    def test_comparison_rejects_unknown_presets_and_invalid_ranges(self):
+        inputs = dict(operation="additiveConcatDecompose", preset="crossing-reassignment", start=1, end=1, ghosts=True)
+        self.assertEqual(self.post("/api/preset-summary", inputs)["total_tests"], 0)
+        for change in ({"start": 2}, {"end": False}, {"ghosts": "false"}, {"operation": "additiveDecompose"},
+                       {"preset": "mixed"}, {"preset": None}):
+            with self.subTest(change=change), self.assertRaises(HTTPError) as error:
+                self.post("/api/preset-summary", {**inputs, **change})
+            self.assertEqual(error.exception.code, 400)
 
     def test_filtered_offsets_use_only_matching_cases(self):
         run = self.run_range("multiplicativeDecompose", 6, 8)
