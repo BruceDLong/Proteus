@@ -6040,3 +6040,11 @@ cosets are retired from the operation menu. Their 33,564,024 ordered
 allocations through size 24 are still reproducible with the CLI, and saved
 results remain readable in the inspector. The preview counts possible splits.
 The Python tester still builds and inspects every child in the run.
+
+### Structural additive rules in the standalone Decomposer
+
+Shared First uses the Explorer's mixed preset. Concatenated uses section
+closure and crossing reassignment. Only the parent constructor accepts a
+numeric value. The child frames and links come from the parent structure and
+the cut, and the sum check reads both children after construction. The page
+includes these rules inline so the downloaded Decomposer also works offline.
