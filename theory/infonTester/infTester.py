@@ -32,7 +32,7 @@ import additive_decompose
 import multiplicative_decompose
 from additive_sections import CLOSURES, PRESETS, STRATEGIES, TRIGGERS, SectionDecomposition, section_options
 from infon_model import Infon, make_frame
-from prefix_sections import sum_diagnosis
+from prefix_sections import reconstruct_shared_first, sum_diagnosis
 
 
 SECTION_PRESETS = {
@@ -170,6 +170,15 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
                     if projection.reassigned_crossing is not None:
                         source, target = projection.reassigned_crossing
                         record[side]["reassigned_crossing"] = {"source": source.label, "target": target.label}
+                if isinstance(rules, SectionDecomposition) and rules.shared_first:
+                    rebuilt, left_edges, right_edges = reconstruct_shared_first(left.infon, right.infon)
+                    record["reconstruction"] = {
+                        **describe(rebuilt),
+                        "backward_links": {side: [[s.label, t.label] for s, t in edges.items()]
+                                           for side, edges in (("left", left_edges), ("right", right_edges))},
+                        "frame_matches": rebuilt.frame == parent.frame,
+                        "cycles_match": rebuilt.cycles == parent.cycles,
+                    }
                 if check_pair is not None:
                     record[check_key] = check_pair(parent, left.infon, right.infon)
                 if check_key == "sum_check":

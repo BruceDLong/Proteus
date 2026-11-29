@@ -52,10 +52,28 @@ def parent_turn(parent, origin):
     return start, parent.frame[start:] + parent.frame[:start]
 
 
+def backward_links(infon):
+    """Keep actual value edges whose destination is earlier in this infon's frame."""
+    rank = {s: i for i, s in enumerate(infon.frame)}
+    return {s: t for s, t in infon.successors().items() if rank[t] < rank[s]}
+
+
+def reconstruct_shared_first(left, right):
+    """Rebuild a candidate parent from the two child views, preserving singlet identity."""
+    prefix, suffix = left.traversal(), right.traversal()
+    if not prefix or not suffix or prefix[0] is not suffix[0] or set(prefix) & set(suffix) != {prefix[0]}:
+        raise ValueError("Shared-first children must share exactly their first singlet.")
+    walk = prefix + suffix[1:]
+    left_edges, right_edges = backward_links(left), backward_links(right)
+    # The two local counts fix the slot rotation. Walking those slots in
+    # canonical cycle order places every singlet from the joined traversal.
+    links = rotated_slots(len(walk), len(left_edges) + len(right_edges))
+    return place_traversal(walk, links), left_edges, right_edges
+
+
 def crossing_owners(parent, right=()):
     """Assign each crossing to its source, optionally reassigning a full suffix's exit edge."""
-    rank = {s: i for i, s in enumerate(parent.frame)}
-    edges = {s: t for s, t in parent.successors().items() if rank[t] < rank[s]}
+    edges = backward_links(parent)
     # If every suffix source crosses, all noncrossing sources are on the left.
     # The left needs at least two so that accepting one more crossing fits.
     if right and all(s in edges for s in right) and len(parent.frame) - len(edges) >= 2:

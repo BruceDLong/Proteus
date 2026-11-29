@@ -5942,3 +5942,18 @@ explorer preset selects concatenated cuts, sizes 1–24, ghosts on, both
 triggers set to always, and the sum retry off. It gives 4,324 correct sums
 in 4,600 cuts, or 3,773 in 4,004 cuts without a `*1+0` child. All 276
 remaining cuts exceed the maximum sum for their child sizes.
+
+### Reconstruct a shared-first parent from its children
+
+The tester joins the two child traversals, skipping the repeated origin on
+the right. It counts the actual backward value links in each child's own
+frame, including cycle closures. This count sets the rotation of the empty
+parent slots. Walking those slots in canonical cycle order places the joined
+singlets into their reconstructed frame and cycles. Only then does the
+tester compare both ordered structures to the original by singlet identity.
+The explorer shows both verdicts and the child edges used in the count.
+
+Running the same decoder for every shared-first setting makes losses visible.
+For case 10 (sizes starting at 1), ghosts off with the mixed rules preserves
+the value cycle and changes the frame. Projecting both children with ghosts
+on preserves the frame and splits the value cycle into three self-links.

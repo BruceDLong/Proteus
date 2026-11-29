@@ -350,7 +350,9 @@ function updateTrace(id) {
   }
   status.replaceChildren(element("strong", "Singlet " + id));
   const slots = order => order.flatMap((label, slot) => label === id ? [slot] : []);
-  for (const role of ["parent", ...sides]) {
+  const roles = ["parent", ...sides];
+  if (shownCase.reconstruction) roles.push("reconstruction");
+  for (const role of roles) {
     const view = shownCase[role];
     const frame = slots(view.frame);
     const value = slots(view.cycles.flat());
@@ -460,6 +462,41 @@ function describeSumDiagnosis(diagnosis, row) {
           ambiguous: "Either operand could change"}[diagnosis];
 }
 
+function renderReconstruction(row) {
+  const panel = $("reconstruction");
+  panel.hidden = row.operation !== "additivePrefixDecompose";
+  if (panel.hidden) {
+    panel.replaceChildren();
+    return;
+  }
+  const rebuilt = row.reconstruction;
+  if (!rebuilt) {
+    panel.textContent = "Run these tests again to see the reconstructed parent.";
+    return;
+  }
+  const heading = element("div", undefined, "child-head");
+  heading.append(element("h3", "Reconstructed parent"));
+  const checks = element("div", undefined, "reconstruction-checks");
+  for (const [label, matches] of [["Frame", rebuilt.frame_matches], ["Value cycles", rebuilt.cycles_match]]) {
+    checks.append(element("span", label + (matches ? " · match" : " · mismatch"), "badge " + (matches ? "correct" : "incorrect")));
+  }
+  checks.setAttribute("aria-label", "Comparison with the original parent");
+  heading.append(checks);
+  const edges = rebuilt.backward_links;
+  const step = edges.left.length + edges.right.length;
+  const details = element("details");
+  details.open = Boolean(panel.querySelector("details[open]"));
+  details.append(element("summary", "Reconstruction from child links · step " + step));
+  for (const side of sides) {
+    const links = edges[side].map(([source, target]) => source + " → " + target);
+    details.append(element("p", capitalize(side) + " backward links (" + links.length + ") · " + (links.join(", ") || "none")));
+  }
+  const walk = row.left.cycles.flat().concat(row.right.cycles.flat().slice(1));
+  details.append(element("p", "Joined traversal · [" + walk.join(", ") + "]"));
+  panel.replaceChildren(heading, element("strong", rebuilt.infon, "infon"),
+    viewRows(rebuilt, "Reconstructed parent"), details);
+}
+
 function renderStructure(row) {
   // Labels identify singlets within one parent's frame. Keep the trace when
   // switching its splits, and start fresh for a different parent or run.
@@ -484,6 +521,7 @@ function renderStructure(row) {
   }
   $("plot").replaceChildren(...row.parent.cycles.map((cycle, i) => cycleFigure(cycle, i, memberships)));
   $("children").replaceChildren(...sides.map(side => childCard(row, side)));
+  renderReconstruction(row);
   const product = row.result_check;
   const check = product ?? row.sum_check;
   $("sum-check").hidden = !check;

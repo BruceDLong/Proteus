@@ -7,7 +7,7 @@ import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
 from infTester import OPERATIONS, configured_operation, run_tests
-from prefix_sections import sum_diagnosis
+from prefix_sections import reconstruct_shared_first, sum_diagnosis
 
 prefix = OPERATIONS["additivePrefixDecompose"]
 concat = OPERATIONS["additiveConcatDecompose"]
@@ -168,6 +168,28 @@ class SingletTests(unittest.TestCase):
         self.assertEqual(other, right)
         self.assertEqual(prefix.check_sum(parent, raw.infon, right.infon)["status"], "incorrect")
         self.assertEqual(prefix.check_sum(parent, lifted.infon, right.infon)["status"], "correct")
+
+    def test_shared_first_inverse_places_original_objects_in_separate_cycles(self):
+        # Identical printed labels cannot reveal either frame slot or object identity.
+        frame = tuple(Singlet(9) for _ in range(6))
+        parent = Infon.from_size_value(6, 2, frame)
+        for cut in prefix.splits(parent):
+            left, right = (p.infon for p in prefix.decompose(parent, cut, True))
+            rebuilt, left_edges, right_edges = reconstruct_shared_first(left, right)
+            self.assertEqual(rebuilt.frame, frame)
+            self.assertEqual(rebuilt.cycles, ((frame[0], frame[2], frame[4]), (frame[1], frame[3], frame[5])))
+            self.assertEqual(len(left_edges) + len(right_edges), 2)
+
+    def test_shared_first_inverse_compares_frame_and_cycle_boundaries_independently(self):
+        for ghosts, preset, expected_frame, expected_cycles in (
+                (False, "mixed", [0, 2, 1], [[0, 1, 2]]),
+                (True, "project-both", [0, 1, 2], [[0], [1], [2]])):
+            rows = run_tests("additivePrefixDecompose", 1, 3, ghosts, preset=preset)
+            case = next(row for row in rows if row["test"] == 10)
+            check = case["reconstruction"]
+            self.assertEqual((check["frame"], check["cycles"]), (expected_frame, expected_cycles))
+            self.assertEqual(check["frame_matches"], expected_frame == case["parent"]["frame"])
+            self.assertEqual(check["cycles_match"], expected_cycles == case["parent"]["cycles"])
 
     def test_concat_cuts_partition_the_actual_parent_walk(self):
         for size, value in ((1, 0), (2, 0), (6, 2), (7, 5)):
