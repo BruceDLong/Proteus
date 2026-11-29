@@ -38,8 +38,8 @@ class SingletTests(unittest.TestCase):
 
     def test_sum_retry_uses_one_snapshot_and_keeps_the_other_child(self):
         for ghosts in (False, True):
-            baseline = run_tests("additiveConcatDecompose", 1, 7, ghosts, preset="project-both")
-            experiment = run_tests("additiveConcatDecompose", 1, 7, ghosts, preset="project-both", on_wrong_sum="wrap-count")
+            baseline = run_tests("additiveConcatProjectBoth", 1, 7, ghosts)
+            experiment = run_tests("additiveConcatProjectBoth", 1, 7, ghosts, on_wrong_sum="wrap-count")
             for original, row in zip(baseline, experiment):
                 if row["type"] == "summary":
                     break
@@ -181,10 +181,10 @@ class SingletTests(unittest.TestCase):
             self.assertEqual(len(left_edges) + len(right_edges), 2)
 
     def test_shared_first_inverse_compares_frame_and_cycle_boundaries_independently(self):
-        for ghosts, preset, expected_frame, expected_cycles in (
-                (False, "mixed", [0, 2, 1], [[0, 1, 2]]),
-                (True, "project-both", [0, 1, 2], [[0], [1], [2]])):
-            rows = run_tests("additivePrefixDecompose", 1, 3, ghosts, preset=preset)
+        for ghosts, options, expected_frame, expected_cycles in (
+                (False, {}, [0, 2, 1], [[0, 1, 2]]),
+                (True, dict(trigger="always", strategy="parent-projection"), [0, 1, 2], [[0], [1], [2]])):
+            rows = run_tests("additivePrefixDecompose", 1, 3, ghosts, **options)
             case = next(row for row in rows if row["test"] == 10)
             check = case["reconstruction"]
             self.assertEqual((check["frame"], check["cycles"]), (expected_frame, expected_cycles))

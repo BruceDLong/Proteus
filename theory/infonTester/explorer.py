@@ -18,8 +18,8 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from additive_sections import PRESETS, SectionDecomposition
-from infTester import OPERATIONS, SECTION_PRESETS, configured_operation
+from additive_sections import CONCAT_PRESETS, SHARED_FIRST_PRESETS, SectionDecomposition
+from infTester import OPERATIONS, configured_operation
 from prefix_sections import sum_diagnosis
 
 
@@ -199,7 +199,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(runs.snapshot())
             return
         elif url.path == "/api/section-options":
-            self.send_data({"presets": {k: v.record() for k, v in PRESETS.items()}, "operations": SECTION_PRESETS})
+            self.send_data({"presets": {k: v.record() for k, v in CONCAT_PRESETS.items()},
+                            "shared_first_presets": {k: v.record() for k, v in SHARED_FIRST_PRESETS.items()},
+                            "operations": {k: rules.options.record() for k, rules in OPERATIONS.items()
+                                           if isinstance(rules, SectionDecomposition)}})
             return
         elif url.path in ("/api/parents", "/api/case", "/api/export"):
             state = runs.snapshot(query.get("run", ""))

@@ -5962,3 +5962,20 @@ Each shared-first summary counts a reconstruction as exact when both ordered
 views match. The second overview row applies the same check after excluding
 cases with a `*1+0` child. The parent reconstruction mismatch filter selects
 a case once if either view differs, including cases where both differ.
+
+### Presets for successful additive cuts
+
+Each operation has its own preset menu. The eight shared-first presets
+produced two valid children, the correct sum and an exact parent reconstruction
+on all 4,900 cuts through size 24. All eight use ghosts and leave the sum
+retry off. Other settings remain available through the individual controls.
+
+For concatenated cuts the two child frames can represent a combined reading
+of at most their total size minus two. Testing both closures, all trigger
+and strategy pairs, and every retry choice gave 14 settings that matched
+every one of the 4,324 representable cuts. In each closure, reassigning
+crossings on both children works directly. Starting the left with projection
+or crossing count works with a reassignment retry on 544 cuts. Four more
+settings per closure configure a retry after reassigning both children.
+Those retries never fired. The menu distinguishes the three groups and
+keeps the original concatenated 1–24 reference preset.

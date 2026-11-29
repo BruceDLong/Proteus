@@ -3,11 +3,12 @@
 
     python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
+    python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 24 --preset section-crossings-both
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return-reassignment
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --ghosts --preset crossing-reassignment
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy parent-projection --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset repair-invalid --on-wrong-sum parent-projection --ghosts
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy wrap-count --on-wrong-sum parent-projection --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
@@ -32,32 +33,35 @@ import json
 
 import additive_decompose
 import multiplicative_decompose
-from additive_sections import CLOSURES, PRESETS, STRATEGIES, TRIGGERS, SectionDecomposition, section_options
+from additive_sections import (CLOSURES, CONCAT_PRESETS, SHARED_FIRST_PRESETS, STRATEGIES, TRIGGERS,
+                               SectionDecomposition, SectionOptions, section_options)
 from infon_model import Infon, make_frame
 from prefix_sections import reconstruct_shared_first, sum_diagnosis
 
 
-SECTION_PRESETS = {
-    "additivePrefixDecompose": "mixed",
-    "additiveConcatDecompose": "mixed",
-    # These names still reproduce earlier CLI runs and saved explorer sessions.
-    "additiveConcatRepairInvalid": "repair-invalid",
-    "additiveConcatProjectBoth": "project-both",
-    "additiveConcatFirstReturn": "first-return",
-}
 OPERATIONS = {
     "additiveDecompose": additive_decompose,
     "multiplicativeDecompose": multiplicative_decompose,
+    "additivePrefixDecompose": SectionDecomposition(True, SHARED_FIRST_PRESETS["mixed"]),
+    "additiveConcatDecompose": SectionDecomposition(False, SectionOptions()),
+    # Historical operation names still reproduce earlier CLI runs and saved sessions.
+    "additiveConcatRepairInvalid": SectionDecomposition(False, SectionOptions(
+        trigger=("invalid", "invalid"), strategy=("wrap-count", "wrap-count"))),
+    "additiveConcatProjectBoth": SectionDecomposition(False, SectionOptions(
+        trigger=("always", "always"), strategy=("parent-projection", "parent-projection"))),
+    "additiveConcatFirstReturn": SectionDecomposition(False, SectionOptions(
+        closure="first-return", trigger=("never", "never"))),
 }
-for name, preset_name in SECTION_PRESETS.items():
-    OPERATIONS[name] = SectionDecomposition(name == "additivePrefixDecompose", PRESETS[preset_name])
 
 
 def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
     rules = OPERATIONS[operation]
     if isinstance(rules, SectionDecomposition):
-        base = SECTION_PRESETS[operation] if preset is None else preset
-        options = section_options(base, closure=closure, trigger=trigger, strategy=strategy, on_wrong_sum=on_wrong_sum)
+        presets = SHARED_FIRST_PRESETS if rules.shared_first else CONCAT_PRESETS
+        if preset is not None and preset not in presets:
+            raise ValueError(f"Unknown preset for {operation}. Choose from {', '.join(presets)}.")
+        default = rules.options if preset is None else presets[preset]
+        options = section_options(default, closure=closure, trigger=trigger, strategy=strategy, on_wrong_sum=on_wrong_sum)
         return SectionDecomposition(rules.shared_first, options)
     if any(option is not None for option in (preset, closure, trigger, strategy, on_wrong_sum)):
         raise ValueError("Section options apply only to shared-first and concatenated summands.")
@@ -127,12 +131,14 @@ def describe(infon):
     }
 
 
-def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
+def run_tests(operation, start_size, end_size, apply_ghosts=None, **options):
     """Yield records as each case finishes, including structurally invalid results."""
     if not 1 <= start_size <= end_size:
         raise ValueError("require 1 <= start size <= end size")
     rules = configured_operation(operation, **options)
     shared_first = isinstance(rules, SectionDecomposition) and rules.shared_first
+    if apply_ghosts is None:
+        apply_ghosts = options.get("preset") is not None
     settings = {"section_options": rules.options.record()} if isinstance(rules, SectionDecomposition) else {}
     if hasattr(rules, "check_result"):
         check_key, check_pair = "result_check", rules.check_result
@@ -211,9 +217,10 @@ def main():
     parser.add_argument("operation", choices=OPERATIONS)
     parser.add_argument("--start-size", type=int, default=1)
     parser.add_argument("--end-size", type=int, required=True)
-    parser.add_argument("--ghosts", action=argparse.BooleanOptionalAction, default=False,
-                        help="apply the reported forward ghost moves (default: off)")
-    parser.add_argument("--preset", choices=PRESETS, help="starting settings for either additive section experiment")
+    parser.add_argument("--ghosts", action=argparse.BooleanOptionalAction,
+                        help="apply ghost moves (on by default when a preset is selected)")
+    parser.add_argument("--preset", choices=sorted(SHARED_FIRST_PRESETS.keys() | CONCAT_PRESETS.keys()),
+                        help="choose a named configuration for the selected additive operation")
     parser.add_argument("--closure", choices=CLOSURES, help="initial cycle closure on the inherited frame")
     parser.add_argument("--trigger", choices=TRIGGERS, nargs="+", help="when to plan, one choice or LEFT RIGHT")
     parser.add_argument("--strategy", choices=STRATEGIES, nargs="+", help="how to choose links and frame, one choice or LEFT RIGHT")

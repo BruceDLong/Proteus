@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from explorer import Handler, HERE, Runs
+from infTester import run_tests
 
 
 class ExplorerTests(unittest.TestCase):
@@ -91,10 +92,9 @@ class ExplorerTests(unittest.TestCase):
             self.assertEqual(json.loads(self.request("/api/case", parent=parent, offset=i, **query)), expected)
 
     def test_reconstruction_counts_and_filtered_cases_agree_with_ordered_views(self):
-        for ghosts, preset in ((True, "mixed"), (False, "mixed"), (True, "project-both")):
-            with self.subTest(ghosts=ghosts, preset=preset):
-                run = self.run_range("additivePrefixDecompose", 1, 5, ghosts=ghosts,
-                                     section_options={"preset": preset})
+        for ghosts, options in ((True, {}), (False, {}), (True, dict(trigger="always", strategy="parent-projection"))):
+            with self.subTest(ghosts=ghosts, options=options):
+                run = self.run_range("additivePrefixDecompose", 1, 5, ghosts=ghosts, section_options=options)
                 *cases, summary = [json.loads(line) for line in self.request("/api/export", run=run).splitlines()]
                 mismatches = {}
                 kept_exact = 0
@@ -159,6 +159,8 @@ class ExplorerTests(unittest.TestCase):
         run = self.run_range("additiveConcatFirstReturn", 4, 4)
         for op, options in (("multiplicativeDecompose", {"trigger": "always"}),
                             ("additivePrefixDecompose", {"preset": "crossing-reassignment"}),
+                            ("additivePrefixDecompose", {"preset": "project-both"}),
+                            ("additiveConcatDecompose", {"preset": "mixed"}),
                             ("additiveConcatDecompose", {"strategy": ["wrap-count"] * 3}),
                             ("additivePrefixDecompose", {"trigger": "unknown"}),
                             ("additiveConcatDecompose", {"on_wrong_sum": "unknown"})):
@@ -168,7 +170,7 @@ class ExplorerTests(unittest.TestCase):
 
     def test_impossible_sum_filter_and_retry_export(self):
         run = self.run_range("additiveConcatDecompose", 1, 7, ghosts=True,
-                             section_options=dict(preset="repair-invalid", on_wrong_sum="parent-projection"))
+                             section_options=dict(trigger="invalid", strategy="wrap-count", on_wrong_sum="parent-projection"))
         query = dict(run=run, filter="sum_impossible")
         parents = json.loads(self.request("/api/parents", **query))["parents"]
         self.assertEqual(parents, [{"infon": f"*{n}+{n-1}", "count": n-1} for n in range(2, 8)])
@@ -177,9 +179,30 @@ class ExplorerTests(unittest.TestCase):
         case = json.loads(self.request("/api/case", run=run, parent="*7+5", offset=1))
         self.assertEqual((case["test"], case["sum_trigger"]["retried"], case["sum_diagnosis"]), (102, ["right"], "right"))
         cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additiveConcatDecompose",
-                                       "--end-size", "7", "--ghosts", "--preset", "repair-invalid",
+                                       "--end-size", "7", "--ghosts", "--trigger", "invalid", "--strategy", "wrap-count",
                                        "--on-wrong-sum", "parent-projection"])
         self.assertEqual(self.request("/api/export", run=run), cli)
+
+    def test_each_listed_preset_runs_its_advertised_configuration(self):
+        catalog = json.loads(self.request("/api/section-options"))
+        for op, key, count in (("additivePrefixDecompose", "shared_first_presets", 8),
+                               ("additiveConcatDecompose", "presets", 14)):
+            presets = catalog[key]
+            self.assertEqual(len(presets), count)
+            self.assertEqual(len({json.dumps(rule, sort_keys=True) for rule in presets.values()}), count)
+            for name, rule in presets.items():
+                with self.subTest(operation=op, preset=name):
+                    *cases, summary = run_tests(op, 1, 6, preset=name)
+                    self.assertTrue(summary["ghosts"])
+                    self.assertEqual(summary["section_options"], rule)
+                    for case in cases:
+                        self.assertEqual((case["left"]["status"], case["right"]["status"]), ("correct", "correct"))
+                        if op == "additivePrefixDecompose":
+                            self.assertTrue(case["reconstruction"]["frame_matches"] and case["reconstruction"]["cycles_match"])
+                            self.assertEqual(case["sum_check"]["status"], "correct")
+                        else:
+                            fits = case["sum_check"]["parent"] <= sum(case["split"].values()) - 2
+                            self.assertEqual(case["sum_check"]["status"] == "correct", fits)
 
 
 if __name__ == "__main__":

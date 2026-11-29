@@ -1,6 +1,6 @@
 """Shared-first and concatenated cuts, with independently configurable ghost rules."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from prefix_sections import check_sum, crossing_owners, matches_first_return, plan_section, sum_diagnosis
 
@@ -24,14 +24,42 @@ class SectionOptions:
         return options
 
 
-PRESETS = {
+def shared_first_preset(left, right, *, right_trigger="always", closure="section"):
+    return SectionOptions(closure=closure, trigger=("always", right_trigger), strategy=(left, right))
+
+
+# The left always projects parent links or counts parent-frame crossings.
+# With first-return closure the right must always count crossings as well.
+SHARED_FIRST_PRESETS = {
     "mixed": SectionOptions(),
-    "repair-invalid": SectionOptions(trigger=("invalid", "invalid"), strategy=("wrap-count", "wrap-count")),
-    "project-both": SectionOptions(trigger=("always", "always"), strategy=("parent-projection", "parent-projection")),
-    "first-return": SectionOptions(closure="first-return", trigger=("never", "never")),
-    "crossing-reassignment": SectionOptions(trigger=("always", "always"),
-                                           strategy=("crossing-reassignment", "crossing-reassignment")),
+    "section-project-repair-crossings": shared_first_preset("parent-projection", "parent-frame-crossings", right_trigger="invalid"),
+    "section-crossings-repair-wraps": shared_first_preset("parent-frame-crossings", "wrap-count", right_trigger="invalid"),
+    "section-crossings-repair-crossings": shared_first_preset("parent-frame-crossings", "parent-frame-crossings", right_trigger="invalid"),
+    "section-project-crossings": shared_first_preset("parent-projection", "parent-frame-crossings"),
+    "section-crossings-both": shared_first_preset("parent-frame-crossings", "parent-frame-crossings"),
+    "first-return-project-crossings": shared_first_preset("parent-projection", "parent-frame-crossings", closure="first-return"),
+    "first-return-crossings-both": shared_first_preset("parent-frame-crossings", "parent-frame-crossings", closure="first-return"),
 }
+
+def concatenated_presets():
+    presets = {}
+    for closure in CLOSURES:
+        both = SectionOptions(closure, ("always", "always"), ("crossing-reassignment", "crossing-reassignment"))
+        name = "crossing-reassignment" if closure == "section" else "first-return-reassignment"
+        presets[name] = both
+        # With reassignment on the right, either of these left rules can
+        # recover every representable sum by retrying the required child.
+        for left in ("parent-projection", "parent-frame-crossings"):
+            presets[f"{closure}-{left}-retry-reassignment"] = replace(
+                both, strategy=(left, "crossing-reassignment"), on_wrong_sum="crossing-reassignment")
+        # Both children already reassign crossings. These retry settings
+        # qualify too, although none fires in the size 1–24 sweep.
+        for retry in STRATEGIES:
+            presets[f"{name}-retry-{retry}"] = replace(both, on_wrong_sum=retry)
+    return presets
+
+
+CONCAT_PRESETS = concatenated_presets()
 
 
 def side_choices(values, allowed, name):
@@ -43,10 +71,7 @@ def side_choices(values, allowed, name):
     return (values[0], values[-1])
 
 
-def section_options(preset, *, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
-    if preset not in PRESETS:
-        raise ValueError("Unknown section preset.")
-    default = PRESETS[preset]
+def section_options(default, *, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
     closure = default.closure if closure is None else closure
     if closure not in CLOSURES:
         raise ValueError("Unknown inherited closure.")
@@ -55,7 +80,7 @@ def section_options(preset, *, closure=None, trigger=None, strategy=None, on_wro
     return SectionOptions(closure,
                           default.trigger if trigger is None else side_choices(trigger, TRIGGERS, "trigger"),
                           default.strategy if strategy is None else side_choices(strategy, STRATEGIES, "strategy"),
-                          on_wrong_sum)
+                          default.on_wrong_sum if on_wrong_sum is None else on_wrong_sum)
 
 
 @dataclass(frozen=True)

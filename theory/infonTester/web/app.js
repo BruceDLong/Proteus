@@ -65,16 +65,66 @@ function selectedRules() {
   return options;
 }
 
+function presetsFor(operation) {
+  return operation === "additivePrefixDecompose" ? sectionCatalog.shared_first_presets : sectionCatalog.presets;
+}
+
+function buildPresetMenu(operation) {
+  const select = $("preset");
+  select.replaceChildren();
+  const shared = operation === "additivePrefixDecompose";
+  const groups = new Map();
+  const retryNames = {"parent-projection": "project links", "parent-frame-crossings": "count crossings",
+                      "wrap-count": "count wraps", "crossing-reassignment": "reassign crossings"};
+  for (const [name, rule] of Object.entries(presetsFor(operation))) {
+    const closure = rule.closure === "section" ? "Section" : "First return";
+    const left = rule.strategy[0] === "parent-projection" ? "project left" : "count left crossings";
+    let group;
+    let label;
+    if (shared) {
+      group = rule.closure === "section" ? "Section traversal" : "First return in parent cycles";
+      const right = rule.strategy[1] === "wrap-count" ? "count right wraps" : "count right crossings";
+      label = closure + " · " + left + ", " + right;
+      if (rule.trigger[1] === "invalid") label += " if invalid";
+      if (name === "mixed") label += " (original mixed)";
+    } else {
+      const both = rule.strategy[0] === "crossing-reassignment";
+      group = "Direct";
+      label = closure + " · " + (both ? "reassign both" : left + ", reassign right");
+      if (rule.on_wrong_sum) {
+        group = both ? "Retry unused through size 24" : "Uses a sum retry";
+        label += " · retry " + retryNames[rule.on_wrong_sum];
+      }
+    }
+    if (!groups.has(group)) {
+      const optgroup = document.createElement("optgroup");
+      optgroup.label = group;
+      groups.set(group, optgroup);
+      select.append(optgroup);
+    }
+    const option = new Option(label, name);
+    if (name === "crossing-reassignment") {
+      option.text += " (1–24)";
+      option.dataset.start = "1";
+      option.dataset.end = "24";
+    }
+    groups.get(group).append(option);
+  }
+  const custom = new Option("Custom", "custom");
+  custom.disabled = true;
+  custom.hidden = true;
+  select.add(custom);
+}
+
 function updateRuleControls() {
   const options = selectedRules();
   const same = rule => rule.closure === options.closure && rule.on_wrong_sum === options.on_wrong_sum && sides.every((side, i) =>
     rule.trigger[i] === options.trigger[i] && rule.strategy[i] === options.strategy[i]);
+  const presets = presetsFor($("operation").value);
   const preset = Array.from($("preset").options).find(option => {
     const reference = option.dataset;
-    const matchesRun = !reference.operation || (reference.operation === $("operation").value &&
-      $("start").valueAsNumber === Number(reference.start) && $("end").valueAsNumber === Number(reference.end) &&
-      $("ghosts").checked === (reference.ghosts === "true"));
-    return matchesRun && sectionCatalog.presets[option.value] && same(sectionCatalog.presets[option.value]);
+    const matchesRange = !reference.start || ($("start").value === reference.start && $("end").value === reference.end);
+    return matchesRange && $("ghosts").checked && presets[option.value] && same(presets[option.value]);
   });
   $("preset").value = preset?.value ?? "custom";
   for (const side of sides) {
@@ -82,14 +132,13 @@ function updateRuleControls() {
   }
 }
 
-function showRules(operation, saved) {
-  const preset = sectionCatalog.operations[operation];
-  $("section-options").hidden = !preset;
-  if (!preset) return;
+function showRules(operation, options) {
+  $("section-options").hidden = !sectionCatalog.operations[operation];
+  if ($("section-options").hidden) return;
+  buildPresetMenu(operation);
   for (const id of ["left-strategy", "right-strategy", "on-wrong-sum"]) {
     $(id).querySelector('option[value="crossing-reassignment"]').hidden = operation === "additivePrefixDecompose";
   }
-  const options = saved ?? sectionCatalog.presets[preset];
   $("closure").value = options.closure;
   $("on-wrong-sum").value = options.on_wrong_sum ?? "";
   for (const [i, side] of sides.entries()) {
@@ -97,6 +146,15 @@ function showRules(operation, saved) {
     $(side + "-strategy").value = options.strategy[i];
   }
   updateRuleControls();
+}
+
+function applyPreset(operation, name) {
+  $("ghosts").checked = true;
+  if (name === "crossing-reassignment") {
+    $("start").value = "1";
+    $("end").value = "24";
+  }
+  showRules(operation, presetsFor(operation)[name]);
 }
 
 function empty(title, message) {
@@ -203,7 +261,7 @@ async function observe(snapshot, preferred) {
     $("start").value = run.start;
     $("end").value = run.end;
     $("ghosts").checked = run.ghosts;
-    showRules(run.operation, run.section_options ?? run.summary?.section_options);
+    showRules(run.operation, run.section_options ?? run.summary?.section_options ?? sectionCatalog.operations[run.operation]);
     showError("");
   }
   updateOverview();
@@ -596,18 +654,15 @@ $("json-tab").onclick = () => selectTab(true);
 try {
   sectionCatalog = await api("/api/section-options");
   buildRuleControls();
-  $("operation").onchange = () => showRules($("operation").value);
+  $("operation").onchange = () => {
+    const operation = $("operation").value;
+    if (sectionCatalog.operations[operation]) {
+      applyPreset(operation, operation === "additivePrefixDecompose" ? "mixed" : "crossing-reassignment");
+    } else showRules(operation);
+  };
   $("section-options").onchange = event => {
     if (event.target !== $("preset")) return updateRuleControls();
-    const option = $("preset").selectedOptions[0];
-    const reference = option.dataset;
-    if (reference.operation) {
-      $("operation").value = reference.operation;
-      $("start").value = reference.start;
-      $("end").value = reference.end;
-      $("ghosts").checked = reference.ghosts === "true";
-    }
-    showRules($("operation").value, sectionCatalog.presets[option.value]);
+    applyPreset($("operation").value, $("preset").value);
   };
   for (const id of ["start", "end", "ghosts"]) {
     $(id).addEventListener("input", () => { if (!$("section-options").hidden) updateRuleControls(); });
