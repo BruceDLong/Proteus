@@ -116,10 +116,26 @@ class ExplorerTests(unittest.TestCase):
         run = self.run_range("additiveConcatFirstReturn", 4, 4)
         for op, options in (("multiplicativeDecompose", {"trigger": "always"}),
                             ("additiveConcatDecompose", {"strategy": ["wrap-count"] * 3}),
-                            ("additivePrefixDecompose", {"trigger": "wrong-sum"})):
+                            ("additivePrefixDecompose", {"trigger": "unknown"}),
+                            ("additiveConcatDecompose", {"on_wrong_sum": "unknown"})):
             with self.assertRaises(ValueError):
                 self.server.runs.start(dict(operation=op, start=4, end=4, ghosts=True, section_options=options))
         self.assertEqual(self.server.runs.snapshot()["id"], run)
+
+    def test_impossible_sum_filter_and_retry_export(self):
+        run = self.run_range("additiveConcatDecompose", 1, 7, ghosts=True,
+                             section_options=dict(preset="repair-invalid", on_wrong_sum="parent-projection"))
+        query = dict(run=run, filter="sum_impossible")
+        parents = json.loads(self.request("/api/parents", **query))["parents"]
+        self.assertEqual(parents, [{"infon": f"*{n}+{n-1}", "count": n-1} for n in range(2, 8)])
+        case = json.loads(self.request("/api/case", parent="*4+3", offset=1, **query))
+        self.assertEqual((case["test"], case["sum_diagnosis"], case["sum_trigger"]["retried"]), (19, "impossible", []))
+        case = json.loads(self.request("/api/case", run=run, parent="*7+5", offset=1))
+        self.assertEqual((case["test"], case["sum_trigger"]["retried"], case["sum_diagnosis"]), (102, ["right"], "right"))
+        cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additiveConcatDecompose",
+                                       "--end-size", "7", "--ghosts", "--preset", "repair-invalid",
+                                       "--on-wrong-sum", "parent-projection"])
+        self.assertEqual(self.request("/api/export", run=run), cli)
 
 
 if __name__ == "__main__":

@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass
 
-from prefix_sections import check_sum, matches_first_return, project_section
+from prefix_sections import check_sum, matches_first_return, plan_section, sum_diagnosis
 
 
 CLOSURES = ("section", "first-return")
-TRIGGERS = ("always", "invalid", "never")
+TRIGGERS = ("always", "invalid", "never", "wrong-sum")
 STRATEGIES = ("parent-projection", "wrap-count")
 
 
@@ -15,9 +15,13 @@ class SectionOptions:
     closure: str = "section"
     trigger: tuple[str, str] = ("always", "invalid")  # Left, right
     strategy: tuple[str, str] = ("parent-projection", "wrap-count")
+    on_wrong_sum: str | None = None  # Optional follow-up to the regular child rules.
 
     def record(self):
-        return {"closure": self.closure, "trigger": list(self.trigger), "strategy": list(self.strategy)}
+        options = {"closure": self.closure, "trigger": list(self.trigger), "strategy": list(self.strategy)}
+        if self.on_wrong_sum:
+            options["on_wrong_sum"] = self.on_wrong_sum
+        return options
 
 
 PRESETS = {
@@ -37,16 +41,19 @@ def side_choices(values, allowed, name):
     return (values[0], values[-1])
 
 
-def section_options(preset, *, closure=None, trigger=None, strategy=None):
+def section_options(preset, *, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
     if preset not in PRESETS:
         raise ValueError("Unknown section preset.")
     default = PRESETS[preset]
     closure = default.closure if closure is None else closure
     if closure not in CLOSURES:
         raise ValueError("Unknown inherited closure.")
+    if on_wrong_sum is not None and on_wrong_sum not in STRATEGIES:
+        raise ValueError("Unknown strategy for a required sum change.")
     return SectionOptions(closure,
                           default.trigger if trigger is None else side_choices(trigger, TRIGGERS, "trigger"),
-                          default.strategy if strategy is None else side_choices(strategy, STRATEGIES, "strategy"))
+                          default.strategy if strategy is None else side_choices(strategy, STRATEGIES, "strategy"),
+                          on_wrong_sum)
 
 
 @dataclass(frozen=True)
@@ -70,10 +77,28 @@ class SectionDecomposition:
         return order[:cut], suffix
 
     def decompose(self, parent, split, apply_ghosts):
-        left, right = self.sections(parent, split)
+        children, _ = self.decompose_with_trace(parent, split, apply_ghosts)
+        return children
+
+    def decompose_with_trace(self, parent, split, apply_ghosts):
+        sections = self.sections(parent, split)
         options = self.options
-        return (project_section(parent, left, options.closure, options.trigger[0], options.strategy[0], apply_ghosts),
-                project_section(parent, right, options.closure, options.trigger[1], options.strategy[1], apply_ghosts))
+        plans = [plan_section(parent, selected, options.closure, trigger, strategy)
+                 for selected, trigger, strategy in zip(sections, options.trigger, options.strategy)]
+        trace = None
+        if options.on_wrong_sum or "wrong-sum" in options.trigger:
+            # Diagnose one snapshot before replacing either plan. Each strategy
+            # still receives only its own singlets and the original parent.
+            before = check_sum(parent, plans[0].planned, plans[1].planned)
+            diagnosis = sum_diagnosis(before, len(sections[0]), len(sections[1]))
+            retried = []
+            for i, side in enumerate(("left", "right")):
+                strategy = options.strategy[i] if options.trigger[i] == "wrong-sum" else options.on_wrong_sum
+                if strategy and diagnosis in (side, "both"):
+                    plans[i] = plan_section(parent, sections[i], options.closure, "always", strategy)
+                    retried.append(side)
+            trace = {"before": before, "diagnosis": diagnosis, "retried": retried}
+        return tuple(plan.result(apply_ghosts) for plan in plans), trace
 
     def matches(self, parent, split, side, child, *, strategy_applied=False):
         left, right = self.sections(parent, split)

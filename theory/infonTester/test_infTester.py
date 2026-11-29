@@ -7,6 +7,7 @@ import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
 from infTester import OPERATIONS, run_tests
+from prefix_sections import sum_diagnosis
 
 prefix = OPERATIONS["additivePrefixDecompose"]
 concat = OPERATIONS["additiveConcatDecompose"]
@@ -16,6 +17,58 @@ first_return = OPERATIONS["additiveConcatFirstReturn"]
 
 
 class SingletTests(unittest.TestCase):
+    def test_required_readings_agree_with_every_feasible_pair(self):
+        for a in range(1, 5):
+            for b in range(1, 5):
+                for target in range(a + b):
+                    pairs = [(x, y) for x in range(a) for y in range(b) if x + y == target]
+                    for x in range(a):
+                        for y in range(b):
+                            status = "correct" if (x, y) in pairs else "incorrect"
+                            check = dict(left=x, right=y, parent=target, status=status)
+                            if not pairs:
+                                expected = "impossible"
+                            elif status == "correct":
+                                expected = "correct"
+                            else:
+                                must_change = (all(p != x for p, q in pairs), all(q != y for p, q in pairs))
+                                expected = {(False, False): "ambiguous", (True, False): "left",
+                                            (False, True): "right", (True, True): "both"}[must_change]
+                            self.assertEqual(sum_diagnosis(check, a, b), expected)
+
+    def test_sum_retry_uses_one_snapshot_and_keeps_the_other_child(self):
+        for ghosts in (False, True):
+            baseline = run_tests("additiveConcatDecompose", 1, 7, ghosts, preset="project-both")
+            experiment = run_tests("additiveConcatDecompose", 1, 7, ghosts, preset="project-both", on_wrong_sum="wrap-count")
+            for original, row in zip(baseline, experiment):
+                if row["type"] == "summary":
+                    break
+                trace = row["sum_trigger"]
+                for side in ("left", "right"):
+                    if side not in trace["retried"]:
+                        self.assertEqual(row[side], original[side])
+                if row["test"] == 5:  # *3+1, sizes 1 and 2: only the right can supply one.
+                    self.assertEqual(trace, {"before": dict(left=0, right=0, parent=1, status="incorrect"),
+                                             "diagnosis": "right", "retried": ["right"]})
+                    self.assertEqual(row["right"]["cycles"], [[1, 2]])
+                    self.assertEqual(row["right"]["ghost_moves_needed"], [])
+                    self.assertEqual(row["sum_check"]["status"], "correct")
+
+    def test_wrong_sum_child_trigger_skips_ambiguous_impossible_and_unreadable(self):
+        for armed in ("left", "right"):
+            triggers = ["wrong-sum" if side == armed else "never" for side in ("left", "right")]
+            rows = run_tests("additiveConcatDecompose", 1, 12, True, trigger=triggers, strategy="wrap-count")
+            seen = set()
+            for row in rows:
+                if row["type"] == "summary":
+                    break
+                trace = row["sum_trigger"]
+                seen.add(trace["diagnosis"])
+                self.assertEqual(trace["retried"], [armed] if trace["diagnosis"] in (armed, "both") else [])
+                for side in ("left", "right"):
+                    self.assertEqual(row[side]["strategy_triggered"], side in trace["retried"])
+            self.assertTrue({"left", "right", "ambiguous", "impossible", "invalid", "correct"} <= seen)
+
     def test_zero_one_and_two_have_distinct_links(self):
         frame = make_frame(4)
         a, b, c, d = frame

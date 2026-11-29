@@ -1,6 +1,8 @@
 """Child frames, cycle closures, and sum check for the additive prefix experiments."""
 
-from infon_ghosts import Projection, project_child
+from dataclasses import dataclass
+
+from infon_ghosts import GhostMove, Projection, project_child
 from infon_model import Infon, place_traversal
 
 
@@ -50,15 +52,27 @@ def parent_turn(parent, origin):
     return start, parent.frame[start:] + parent.frame[:start]
 
 
-def project_section(parent, selected, closure, trigger, strategy, apply_ghosts):
+@dataclass(frozen=True)
+class SectionPlan:
+    inherited: Infon
+    planned: Infon
+    moves: tuple[GhostMove, ...]
+    triggered: bool
+
+    def result(self, apply_ghosts):
+        return Projection(self.planned if apply_ghosts else self.inherited, self.moves, self.triggered)
+
+
+def plan_section(parent, selected, closure, trigger, strategy):
     start, turn = parent_turn(parent, selected[0])
     chosen = set(selected)
     frame = tuple(s for s in turn if s in chosen)
     inherited = inherited_child(parent, selected, frame, closure)
 
     # Test the inherited child before choosing any new links or frame order.
-    if trigger == "never" or (trigger == "invalid" and inherited.isValid()):
-        return Projection(inherited, (), strategy_triggered=False)
+    # A wrong-sum trigger waits for the other child's plan.
+    if trigger in ("never", "wrong-sum") or (trigger == "invalid" and inherited.isValid()):
+        return SectionPlan(inherited, inherited, (), False)
 
     if strategy == "parent-projection":
         links = projected_slot_links(turn, parent.successors(), len(selected))
@@ -69,9 +83,8 @@ def project_section(parent, selected, closure, trigger, strategy, apply_ghosts):
         links = rotated_slots(len(selected), wraps)
 
     plan = place_traversal(selected, links)
-    cycles = plan.cycles if apply_ghosts else inherited.cycles
-    projection = project_child(turn, cycles, plan.frame, apply_ghosts, start_slot=start)
-    return Projection(projection.infon, projection.moves_needed, strategy_triggered=True)
+    projection = project_child(turn, plan.cycles, plan.frame, True, start_slot=start)
+    return SectionPlan(inherited, projection.infon, projection.moves_needed, True)
 
 
 def matches_first_return(parent, child):
@@ -98,3 +111,24 @@ def check_sum(parent, left, right):
     if a is not None and b is not None:
         status = "correct" if a + b == target else "incorrect"
     return {"left": a, "right": b, "parent": target, "status": status}
+
+
+def sum_diagnosis(check, left_size, right_size):
+    """Which current readings must change for any pair at these sizes to work?"""
+    target = check["parent"]
+    if target > (left_size - 1) + (right_size - 1):
+        return "impossible"
+    if check["status"] != "incorrect":
+        return check["status"]  # A correct or unreadable pair supplies no retry target.
+
+    # Keep the left reading fixed. If the right cannot supply the remainder,
+    # every solution changes the LEFT. The symmetric test identifies the right.
+    change_left = not 0 <= target - check["left"] < right_size
+    change_right = not 0 <= target - check["right"] < left_size
+    if change_left and change_right:
+        return "both"
+    if change_left:
+        return "left"
+    if change_right:
+        return "right"
+    return "ambiguous"

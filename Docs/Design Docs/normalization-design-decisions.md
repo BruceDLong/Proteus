@@ -5883,3 +5883,27 @@ triggered strategy can change cycle closures with zero moves, so each child
 also records whether its strategy triggered. The CLI accepts one trigger or
 strategy for both children, or two in left-to-right order. JSON cases and
 summaries record the effective closure, triggers and strategies.
+
+### Retry an operand required to change by an incorrect sum
+
+For child sizes `a` and `b`, a parent reading above `(a - 1) + (b - 1)`
+is unreachable. The explorer's **Cannot be fixed at these sizes** filter
+shows these cuts, including ones with an unreadable child. For a reachable
+target and a readable, incorrect sum, hold each operand fixed in turn. If
+the required complement is outside the other child's range, the fixed
+operand must change. Both operands can be required. When either alone could
+change, the trigger skips the cut.
+
+The `wrong-sum` child trigger waits for that test before planning its
+configured strategy. Alternatively, `--on-wrong-sum` adds one follow-up
+strategy to an existing experiment. An explicit child-level `wrong-sum`
+uses that child's own strategy. Both decisions use the same initial pair
+of planned structures. An unreadable sum supplies no retry target. The retry
+rebuilds the selected child from its original singlets using the chosen
+strategy. Its result is kept even when the sum still fails.
+
+The case records the readings before retry, the diagnosis and the sides
+retried. Ghosts off previews the same plan and shows the inherited children.
+Move counts describe the final selected plans. For case 102 in the repair-invalid
+run, keeping the right reading of three would require the size-two left child
+to read two. The trigger therefore selects the right child.

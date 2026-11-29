@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from additive_sections import PRESETS, SectionDecomposition
 from infTester import OPERATIONS, SECTION_PRESETS, configured_operation
+from prefix_sections import sum_diagnosis
 
 
 HERE = Path(__file__).resolve().parent
@@ -30,6 +31,9 @@ FILTERS = {
     "incorrect": "(ls = 'incorrect' OR rs = 'incorrect')",
     "invalid": "(ls = 'invalid' OR rs = 'invalid')", "ghosts": "ghosts > 0",
     "sum_mismatch": "json_extract(line, '$.sum_check.status') = 'incorrect'",
+    # Use the stored frame sizes so the filter also works on earlier runs.
+    "sum_impossible": """json_extract(line, '$.sum_check.parent') >
+                         json_array_length(line, '$.left.frame') + json_array_length(line, '$.right.frame') - 2""",
     "result_mismatch": "json_extract(line, '$.result_check.status') = 'incorrect'",
 }
 
@@ -74,6 +78,8 @@ class Runs:
                 self.state["section_options"] = options.record()
                 command.extend(["--closure", options.closure, "--trigger", *options.trigger,
                                 "--strategy", *options.strategy])
+                if options.on_wrong_sum:
+                    command.extend(["--on-wrong-sum", options.on_wrong_sum])
             if ghosts:
                 command.append("--ghosts")
             self.worker = Thread(target=self.collect, args=(run, command), daemon=True)
@@ -216,7 +222,11 @@ class Handler(BaseHTTPRequestHandler):
                                         (run, query.get("parent", ""), offset)).fetchone()
                     if result is None:
                         raise LookupError("No matching case.")
-                    self.send_data(json.loads(result[0]))
+                    row = json.loads(result[0])
+                    if "sum_check" in row and "sum_diagnosis" not in row:
+                        row["sum_diagnosis"] = sum_diagnosis(row["sum_check"], len(row["left"]["frame"]),
+                                                             len(row["right"]["frame"]))
+                    self.send_data(row)
                 else:
                     if state["status"] != "complete":
                         raise RuntimeError("Finish the run before exporting.")

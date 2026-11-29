@@ -40,7 +40,8 @@ function showError(message) {
 
 function buildRuleControls() {
   const choices = {
-    trigger: {always: "Always", invalid: "Only if child is invalid", never: "Never"},
+    trigger: {always: "Always", invalid: "Only if child is invalid",
+              "wrong-sum": "Wrong sum and this child must change", never: "Never"},
     strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps"}
   };
   for (const side of sides) {
@@ -56,14 +57,16 @@ function buildRuleControls() {
 }
 
 function selectedRules() {
-  return {closure: $("closure").value,
-          trigger: sides.map(side => $(side + "-trigger").value),
-          strategy: sides.map(side => $(side + "-strategy").value)};
+  const options = {closure: $("closure").value,
+                   trigger: sides.map(side => $(side + "-trigger").value),
+                   strategy: sides.map(side => $(side + "-strategy").value)};
+  if ($("on-wrong-sum").value) options.on_wrong_sum = $("on-wrong-sum").value;
+  return options;
 }
 
 function updateRuleControls() {
   const options = selectedRules();
-  const same = rule => rule.closure === options.closure && sides.every((side, i) =>
+  const same = rule => rule.closure === options.closure && rule.on_wrong_sum === options.on_wrong_sum && sides.every((side, i) =>
     rule.trigger[i] === options.trigger[i] && rule.strategy[i] === options.strategy[i]);
   $("preset").value = Object.keys(sectionCatalog.presets).find(key => same(sectionCatalog.presets[key])) ?? "custom";
   for (const side of sides) {
@@ -77,6 +80,7 @@ function showRules(operation, saved) {
   if (!preset) return;
   const options = saved ?? sectionCatalog.presets[preset];
   $("closure").value = options.closure;
+  $("on-wrong-sum").value = options.on_wrong_sum ?? "";
   for (const [i, side] of sides.entries()) {
     $(side + "-trigger").value = options.trigger[i];
     $(side + "-strategy").value = options.strategy[i];
@@ -142,6 +146,7 @@ function updateOverview() {
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
   if (!$("section-options").hidden) updateRuleControls();
   $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
+  $("impossible-filter").hidden = $("sum-filter").hidden;
   $("result-filter").hidden = summary ? !summary.result_checks : run.operation !== "multiplicativeDecompose";
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
@@ -430,6 +435,15 @@ function childCard(row, side) {
   return card;
 }
 
+function describeSumDiagnosis(diagnosis, row) {
+  if (diagnosis === "impossible") {
+    const maximum = row.left.frame.length + row.right.frame.length - 2;
+    return "Cannot be fixed at these sizes · maximum sum " + maximum;
+  }
+  return {left: "Left must change", right: "Right must change", both: "Both must change",
+          ambiguous: "Either operand could change"}[diagnosis];
+}
+
 function renderStructure(row) {
   // Labels identify singlets within one parent's frame. Keep the trace when
   // switching its splits, and start fresh for a different parent or run.
@@ -467,6 +481,16 @@ function renderStructure(row) {
       element("strong", equation), element("span", verdict[check.status], "badge " + check.status));
     if (product && check.size !== row.parent.frame.length) {
       $("sum-check").append(element("span", "Joined size " + check.size + " ≠ parent size " + row.parent.frame.length));
+    }
+    const diagnosis = describeSumDiagnosis(row.sum_diagnosis, row);
+    if (diagnosis) $("sum-check").append(element("span", diagnosis));
+    if (row.sum_trigger) {
+      const {before, retried} = row.sum_trigger;
+      const action = retried.length ? (row.ghosts ? "Retried " : "Planned retry for ") + retried.join(" and ") : "Skipped retry";
+      const initial = (before.left ?? "?") + " + " + (before.right ?? "?");
+      const reason = describeSumDiagnosis(row.sum_trigger.diagnosis, row);
+      $("sum-check").append(element("span", "Before retry · " + initial + " · " + action +
+        (reason && row.sum_trigger.diagnosis !== row.sum_diagnosis ? " · " + reason : "")));
     }
   }
   updateTrace(selectedSinglet);

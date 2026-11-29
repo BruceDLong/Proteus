@@ -6,6 +6,7 @@
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy parent-projection --ghosts
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset repair-invalid --on-wrong-sum parent-projection --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
@@ -30,6 +31,7 @@ import additive_decompose
 import multiplicative_decompose
 from additive_sections import CLOSURES, PRESETS, STRATEGIES, TRIGGERS, SectionDecomposition, section_options
 from infon_model import Infon, make_frame
+from prefix_sections import sum_diagnosis
 
 
 SECTION_PRESETS = {
@@ -48,13 +50,13 @@ for name, preset_name in SECTION_PRESETS.items():
     OPERATIONS[name] = SectionDecomposition(name == "additivePrefixDecompose", PRESETS[preset_name])
 
 
-def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None):
+def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None, on_wrong_sum=None):
     rules = OPERATIONS[operation]
     if isinstance(rules, SectionDecomposition):
         base = SECTION_PRESETS[operation] if preset is None else preset
-        options = section_options(base, closure=closure, trigger=trigger, strategy=strategy)
+        options = section_options(base, closure=closure, trigger=trigger, strategy=strategy, on_wrong_sum=on_wrong_sum)
         return SectionDecomposition(rules.shared_first, options)
-    if any(option is not None for option in (preset, closure, trigger, strategy)):
+    if any(option is not None for option in (preset, closure, trigger, strategy, on_wrong_sum)):
         raise ValueError("Section options apply only to shared-first and concatenated summands.")
     return rules
 
@@ -139,7 +141,12 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
             for split in rules.splits(parent):
                 record = {"type": "test", "test": all_cases.total_tests + 1, "operation": operation,
                           "ghosts": apply_ghosts, **settings, "parent": parent_record, "split": split}
-                left, right = rules.decompose(parent, split, apply_ghosts)
+                if isinstance(rules, SectionDecomposition):
+                    (left, right), trace = rules.decompose_with_trace(parent, split, apply_ghosts)
+                    if trace is not None:
+                        record["sum_trigger"] = trace
+                else:
+                    left, right = rules.decompose(parent, split, apply_ghosts)
                 for side, projection in (("left", left), ("right", right)):
                     child = projection.infon
                     match_options = {"strategy_applied": True} if projection.strategy_triggered and apply_ghosts else {}
@@ -161,6 +168,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
                         record[side]["strategy_triggered"] = projection.strategy_triggered
                 if check_pair is not None:
                     record[check_key] = check_pair(parent, left.infon, right.infon)
+                if check_key == "sum_check":
+                    record["sum_diagnosis"] = sum_diagnosis(record[check_key], len(left.infon.frame), len(right.infon.frame))
                 all_cases.record(record, check_key)
                 # Compare the whole child's structural reading. A self-link
                 # inside a larger infon can also occur in a retained case.
@@ -185,10 +194,13 @@ def main():
     parser.add_argument("--closure", choices=CLOSURES, help="initial cycle closure on the inherited frame")
     parser.add_argument("--trigger", choices=TRIGGERS, nargs="+", help="when to plan, one choice or LEFT RIGHT")
     parser.add_argument("--strategy", choices=STRATEGIES, nargs="+", help="how to choose links and frame, one choice or LEFT RIGHT")
+    parser.add_argument("--on-wrong-sum", choices=STRATEGIES,
+                        help="after the child rules, retry each operand that must change using this strategy")
     args = parser.parse_args()
     if not 1 <= args.start_size <= args.end_size:
         parser.error("require 1 <= start size <= end size")
-    options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy)
+    options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy,
+                   on_wrong_sum=args.on_wrong_sum)
     try:
         for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts, **options):
             print(json.dumps(record))
