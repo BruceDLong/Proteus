@@ -460,6 +460,7 @@ class SingletTests(unittest.TestCase):
         self.assertEqual(summary["total_tests"], 1)
         filtered = summary["without_singleton_children"]
         self.assertEqual(filtered["total_tests"], 0)
+        self.assertEqual((summary["exact_reconstructions"], filtered["exact_reconstructions"]), (1, 0))
         self.assertEqual(filtered["sum_checks"], {"correct": 0, "incorrect": 0, "invalid": 0})
 
 

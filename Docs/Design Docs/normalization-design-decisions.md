@@ -5957,3 +5957,8 @@ Running the same decoder for every shared-first setting makes losses visible.
 For case 10 (sizes starting at 1), ghosts off with the mixed rules preserves
 the value cycle and changes the frame. Projecting both children with ghosts
 on preserves the frame and splits the value cycle into three self-links.
+
+Each shared-first summary counts a reconstruction as exact when both ordered
+views match. The second overview row applies the same check after excluding
+cases with a `*1+0` child. The parent reconstruction mismatch filter selects
+a case once if either view differs, including cases where both differ.

@@ -90,10 +90,38 @@ class ExplorerTests(unittest.TestCase):
         for i, expected in enumerate(failures):
             self.assertEqual(json.loads(self.request("/api/case", parent=parent, offset=i, **query)), expected)
 
+    def test_reconstruction_counts_and_filtered_cases_agree_with_ordered_views(self):
+        for ghosts, preset in ((True, "mixed"), (False, "mixed"), (True, "project-both")):
+            with self.subTest(ghosts=ghosts, preset=preset):
+                run = self.run_range("additivePrefixDecompose", 1, 5, ghosts=ghosts,
+                                     section_options={"preset": preset})
+                *cases, summary = [json.loads(line) for line in self.request("/api/export", run=run).splitlines()]
+                mismatches = {}
+                kept_exact = 0
+                for case in cases:
+                    original, rebuilt = case["parent"], case["reconstruction"]
+                    if rebuilt["frame"] != original["frame"] or rebuilt["cycles"] != original["cycles"]:
+                        mismatches.setdefault(original["infon"], []).append(case["test"])
+                    elif case["left"]["infon"] != "*1+0" and case["right"]["infon"] != "*1+0":
+                        kept_exact += 1
+                self.assertEqual(summary["exact_reconstructions"], len(cases) - sum(map(len, mismatches.values())))
+                self.assertEqual(summary["without_singleton_children"]["exact_reconstructions"], kept_exact)
+                query = dict(run=run, filter="reconstruction_mismatch")
+                parents = json.loads(self.request("/api/parents", **query))["parents"]
+                self.assertEqual({p["infon"]: p["count"] for p in parents},
+                                 {parent: len(ids) for parent, ids in mismatches.items()})
+                for parent, ids in mismatches.items():
+                    for offset, expected in enumerate(ids):
+                        case = json.loads(self.request("/api/case", parent=parent, offset=offset, **query))
+                        self.assertEqual(case["test"], expected)
+
     def test_concatenated_summands_mismatch_and_singleton(self):
         run = self.run_range("additiveConcatDecompose", 1, 6)
         summary = json.loads(self.request("/api/status"))["summary"]
         self.assertEqual((summary["total_tests"], summary["parents_without_splits"]), (70, 1))
+        self.assertNotIn("exact_reconstructions", summary)
+        self.assertNotIn("exact_reconstructions", summary["without_singleton_children"])
+        self.assertEqual(json.loads(self.request("/api/parents", run=run, filter="reconstruction_mismatch"))["total"], 0)
         query = dict(run=run, parent="*6+5", filter="sum_mismatch")
         row = json.loads(self.request("/api/case", offset=2, **query))
         self.assertEqual(row["split"], {"left": 3, "right": 3})

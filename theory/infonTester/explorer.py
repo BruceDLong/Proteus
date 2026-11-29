@@ -35,6 +35,8 @@ FILTERS = {
     "sum_impossible": """json_extract(line, '$.sum_check.parent') >
                          json_array_length(line, '$.left.frame') + json_array_length(line, '$.right.frame') - 2""",
     "result_mismatch": "json_extract(line, '$.result_check.status') = 'incorrect'",
+    "reconstruction_mismatch": """(json_extract(line, '$.reconstruction.frame_matches') = 0 OR
+                                   json_extract(line, '$.reconstruction.cycles_match') = 0)""",
 }
 
 

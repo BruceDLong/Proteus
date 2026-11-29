@@ -127,6 +127,12 @@ function summaryTable(summary, label) {
 function renderStatsRow(prefix, summary, count) {
   const cell = name => $(prefix + name);
   cell("total").textContent = number(count);
+  const exact = summary?.exact_reconstructions;
+  cell("reconstruction-summary").hidden = exact == null;
+  if (exact != null) {
+    cell("exact-reconstructions").textContent = number(exact);
+    cell("reconstruction-mismatches").textContent = number(count - exact);
+  }
   const checks = summary?.result_checks ?? summary?.sum_checks;
   cell("sum-summary").hidden = !checks;
   if (checks) {
@@ -159,6 +165,7 @@ function updateOverview() {
   $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
   $("impossible-filter").hidden = $("sum-filter").hidden;
   $("result-filter").hidden = summary ? !summary.result_checks : run.operation !== "multiplicativeDecompose";
+  $("reconstruction-filter").hidden = run.operation !== "additivePrefixDecompose";
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   const filtered = summary?.without_singleton_children;
