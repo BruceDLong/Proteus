@@ -6048,3 +6048,6 @@ closure and crossing reassignment. Only the parent constructor accepts a
 numeric value. The child frames and links come from the parent structure and
 the cut, and the sum check reads both children after construction. The page
 includes these rules inline so the downloaded Decomposer also works offline.
+
+The concatenated result displays its capacity diagnosis after the child reads.
+The child sizes bound their sum even if a reading is invalid or ghosts are off.
