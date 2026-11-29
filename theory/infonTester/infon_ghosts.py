@@ -16,6 +16,7 @@ class GhostMove:
 class Projection:
     infon: Infon
     moves_needed: tuple[GhostMove, ...]
+    strategy_triggered: bool | None = None  # Section experiments also report plans with zero moves.
 
 
 def plan_ghosts(parent_frame, desired_frame, *, start_slot=0):

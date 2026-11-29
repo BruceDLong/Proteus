@@ -1,8 +1,7 @@
 const $ = id => document.getElementById(id);
 const number = value => value.toLocaleString();
 const sides = ["left", "right"];
-const concatOperations = ["additiveConcatDecompose", "additiveConcatRepairInvalid", "additiveConcatProjectBoth",
-  "additiveConcatFirstReturn"];
+let sectionCatalog;
 const capitalize = word => word[0].toUpperCase() + word.slice(1);
 let run = null;
 let parent = null;
@@ -37,6 +36,52 @@ async function api(path, params = {}, body) {
 function showError(message) {
   $("error").textContent = message;
   $("error").hidden = !message;
+}
+
+function buildRuleControls() {
+  const choices = {
+    trigger: {always: "Always", invalid: "Only if child is invalid", never: "Never"},
+    strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps"}
+  };
+  for (const side of sides) {
+    for (const [key, items] of Object.entries(choices)) {
+      const label = element("label", capitalize(side) + " " + key);
+      const select = element("select");
+      select.id = side + "-" + key;
+      for (const [value, title] of Object.entries(items)) select.add(new Option(title, value));
+      label.append(select);
+      $(side + "-rules").append(label);
+    }
+  }
+}
+
+function selectedRules() {
+  return {closure: $("closure").value,
+          trigger: sides.map(side => $(side + "-trigger").value),
+          strategy: sides.map(side => $(side + "-strategy").value)};
+}
+
+function updateRuleControls() {
+  const options = selectedRules();
+  const same = rule => rule.closure === options.closure && sides.every((side, i) =>
+    rule.trigger[i] === options.trigger[i] && rule.strategy[i] === options.strategy[i]);
+  $("preset").value = Object.keys(sectionCatalog.presets).find(key => same(sectionCatalog.presets[key])) ?? "custom";
+  for (const side of sides) {
+    $(side + "-strategy").disabled = $(side + "-trigger").disabled || $(side + "-trigger").value === "never";
+  }
+}
+
+function showRules(operation, saved) {
+  const preset = sectionCatalog.operations[operation];
+  $("section-options").hidden = !preset;
+  if (!preset) return;
+  const options = saved ?? sectionCatalog.presets[preset];
+  $("closure").value = options.closure;
+  for (const [i, side] of sides.entries()) {
+    $(side + "-trigger").value = options.trigger[i];
+    $(side + "-strategy").value = options.strategy[i];
+  }
+  updateRuleControls();
 }
 
 function empty(title, message) {
@@ -95,6 +140,7 @@ function updateOverview() {
   $("cancel").hidden = !busy;
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
+  if (!$("section-options").hidden) updateRuleControls();
   $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
   $("result-filter").hidden = summary ? !summary.result_checks : run.operation !== "multiplicativeDecompose";
   renderStatsRow("", summary, run.count);
@@ -129,7 +175,9 @@ async function observe(snapshot, preferred) {
     $("parents").replaceChildren();
     $("search").value = "";
     $("filter").value = "all";
-    $("operation").value = run.operation;
+    // Older runs may name a concatenated preset as their operation.
+    $("operation").value = run.operation.startsWith("additiveConcat") ? "additiveConcatDecompose" : run.operation;
+    showRules(run.operation, run.section_options ?? run.summary?.section_options);
     $("start").value = run.start;
     $("end").value = run.end;
     $("ghosts").checked = run.ghosts;
@@ -159,6 +207,7 @@ async function launch(event, preferred) {
   showError("");
   try {
     const params = {operation: $("operation").value, start, end, ghosts: $("ghosts").checked};
+    if (!$("section-options").hidden) params.section_options = selectedRules();
     await observe(await api("/api/run", {}, params), preferred);
   } catch (error) {
     // Another tab can start the first run while this one is opening.
@@ -349,13 +398,18 @@ function childCard(row, side) {
   } else if (row.operation === "additivePrefixDecompose") {
     assignment = side === "left" ? "Prefix length " + split
                                   : "Shared singlet " + row.parent.frame[0] + " · suffix length " + (split - 1);
-  } else if (concatOperations.includes(row.operation)) {
+  } else if (row.operation.startsWith("additiveConcat")) {
     assignment = (side === "left" ? "Prefix length " : "Suffix length ") + split;
   }
   card.append(head, element("strong", child.infon, "infon"), element("p", assignment, "assign"));
   card.append(viewRows(child, capitalize(side) + " child"));
   const entries = element("dl");
   const field = (key, text) => entries.append(element("dt", key), element("dd", text));
+  if (child.strategy_triggered !== undefined) {
+    let decision = "Skipped";
+    if (child.strategy_triggered) decision = row.ghosts ? "Applied" : "Planned (ghosts off)";
+    field("Ghost strategy", decision);
+  }
   // Show the actual edge used to start getValue(), even if a later edge
   // fails validation. The displayed infon and verdict always come from Python.
   const origin = child.frame[0];
@@ -455,6 +509,13 @@ $("structure-tab").onclick = () => selectTab(false);
 $("json-tab").onclick = () => selectTab(true);
 
 try {
+  sectionCatalog = await api("/api/section-options");
+  buildRuleControls();
+  $("operation").onchange = () => showRules($("operation").value);
+  $("section-options").onchange = event => {
+    if (event.target === $("preset")) showRules($("operation").value, sectionCatalog.presets[$("preset").value]);
+    else updateRuleControls();
+  };
   const current = await api("/api/status");
   // The opening example uses a real run. Refreshing reconnects to the latest run.
   if (current.status === "idle") await launch(null, "*6+2");

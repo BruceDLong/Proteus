@@ -9,9 +9,17 @@ def rotated_slots(size, advance):
     return dict(zip(slots, slots[advance:] + slots[:advance]))
 
 
-def inherited_child(parent, selected, parent_frame):
-    chosen = set(selected)
-    frame = tuple(s for s in parent_frame if s in chosen)
+def inherited_child(parent, selected, frame, closure):
+    if closure == "first-return":
+        # In each parent cycle, skipping unselected singlets gives the next return.
+        chosen = set(selected)
+        cycles = []
+        for cycle in parent.cycles:
+            kept = tuple(s for s in cycle if s in chosen)
+            if kept:
+                cycles.append(kept)
+        return Infon(frame, tuple(cycles))
+
     # A singleton or a zero parent supplies explicit self-links. Otherwise
     # the second selected singlet is the only possible first successor.
     # It determines the candidate cycle lengths. Keep the inherited frame
@@ -42,38 +50,44 @@ def parent_turn(parent, origin):
     return start, parent.frame[start:] + parent.frame[:start]
 
 
-def inherited_section(parent, selected):
-    start, frame = parent_turn(parent, selected[0])
-    return start, frame, inherited_child(parent, selected, frame)
+def project_section(parent, selected, closure, trigger, strategy, apply_ghosts):
+    start, turn = parent_turn(parent, selected[0])
+    chosen = set(selected)
+    frame = tuple(s for s in turn if s in chosen)
+    inherited = inherited_child(parent, selected, frame, closure)
 
+    # Test the inherited child before choosing any new links or frame order.
+    if trigger == "never" or (trigger == "invalid" and inherited.isValid()):
+        return Projection(inherited, (), strategy_triggered=False)
 
-def repair_if_invalid(parent, selected, apply_ghosts):
-    """Keep a valid inherited child. Plan forward moves only for an invalid one."""
-    start, frame, inherited = inherited_section(parent, selected)
-    if inherited.isValid():
-        return Projection(inherited, ())
+    if strategy == "parent-projection":
+        links = projected_slot_links(turn, parent.successors(), len(selected))
+    else:  # wrap-count
+        rank = {s: i for i, s in enumerate(frame)}
+        # Include the return edge from the last selected singlet to the first.
+        wraps = sum(rank[b] < rank[a] for a, b in zip(selected, selected[1:] + selected[:1]))
+        links = rotated_slots(len(selected), wraps)
 
-    # Count wraps on the selected walk in inherited frame order, including
-    # its closing edge. This rule uses only this child's selected singlets.
-    rank = {s: i for i, s in enumerate(inherited.frame)}
-    wraps = sum(rank[b] < rank[a] for a, b in zip(selected, selected[1:] + selected[:1]))
-    plan = place_traversal(selected, rotated_slots(len(selected), wraps))
-    cycles = plan.cycles if apply_ghosts else inherited.cycles
-    return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start)
-
-
-def project_from_parent(parent, selected, apply_ghosts):
-    """Original left-child rule. Project even when the inherited reading is valid."""
-    start, frame, inherited = inherited_section(parent, selected)
-    links = projected_slot_links(frame, parent.successors(), len(selected))
     plan = place_traversal(selected, links)
     cycles = plan.cycles if apply_ghosts else inherited.cycles
-    return project_child(frame, cycles, plan.frame, apply_ghosts, start_slot=start)
+    projection = project_child(turn, cycles, plan.frame, apply_ghosts, start_slot=start)
+    return Projection(projection.infon, projection.moves_needed, strategy_triggered=True)
 
 
-def project_sections(parent, prefix, suffix, apply_ghosts):
-    return (project_from_parent(parent, prefix, apply_ghosts),
-            repair_if_invalid(parent, suffix, apply_ghosts))
+def matches_first_return(parent, child):
+    chosen = set(child.traversal())
+    _, turn = parent_turn(parent, child.traversal()[0])
+    if child.frame != tuple(s for s in turn if s in chosen):
+        return False
+    # Independently check each retained edge by walking the actual parent links.
+    parent_links = parent.successors()
+    for source, target in child.successors().items():
+        item = parent_links[source]
+        while item not in chosen:
+            item = parent_links[item]
+        if item is not target:
+            return False
+    return True
 
 
 def check_sum(parent, left, right):

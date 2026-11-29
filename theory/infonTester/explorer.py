@@ -18,7 +18,8 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from infTester import OPERATIONS
+from additive_sections import PRESETS, SectionDecomposition
+from infTester import OPERATIONS, SECTION_PRESETS, configured_operation
 
 
 HERE = Path(__file__).resolve().parent
@@ -59,6 +60,7 @@ class Runs:
         if (op not in OPERATIONS or type(start) is not int or type(end) is not int
                 or not 1 <= start <= end or type(ghosts) is not bool):
             raise ValueError("Choose an operation and whole sizes with 1 ≤ start ≤ end.")
+        rules = configured_operation(op, **args.get("section_options", {}))
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise RuntimeError("A run is already in progress.")
@@ -67,6 +69,11 @@ class Runs:
                               ghosts=ghosts, count=0, summary=None)
             command = [sys.executable, "-u", str(HERE / "infTester.py"), op,
                        "--start-size", str(start), "--end-size", str(end)]
+            if isinstance(rules, SectionDecomposition):
+                options = rules.options
+                self.state["section_options"] = options.record()
+                command.extend(["--closure", options.closure, "--trigger", *options.trigger,
+                                "--strategy", *options.strategy])
             if ghosts:
                 command.append("--ghosts")
             self.worker = Thread(target=self.collect, args=(run, command), daemon=True)
@@ -182,6 +189,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif url.path == "/api/status":
             self.send_data(runs.snapshot())
+            return
+        elif url.path == "/api/section-options":
+            self.send_data({"presets": {k: v.record() for k, v in PRESETS.items()}, "operations": SECTION_PRESETS})
             return
         elif url.path in ("/api/parents", "/api/case", "/api/export"):
             state = runs.snapshot(query.get("run", ""))

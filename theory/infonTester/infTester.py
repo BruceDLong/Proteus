@@ -4,9 +4,8 @@
     python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatRepairInvalid --end-size 24 --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatProjectBoth --end-size 24 --ghosts
-    python3 theory/infonTester/infTester.py additiveConcatFirstReturn --end-size 24
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy parent-projection --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
@@ -27,25 +26,37 @@ import argparse
 from dataclasses import asdict, dataclass, field
 import json
 
-import additive_concat_decompose
-import additive_concat_first_return
-import additive_concat_project
-import additive_concat_repair
 import additive_decompose
-import additive_prefix_decompose
 import multiplicative_decompose
+from additive_sections import CLOSURES, PRESETS, STRATEGIES, TRIGGERS, SectionDecomposition, section_options
 from infon_model import Infon, make_frame
 
 
+SECTION_PRESETS = {
+    "additivePrefixDecompose": "mixed",
+    "additiveConcatDecompose": "mixed",
+    # These names still reproduce earlier CLI runs and saved explorer sessions.
+    "additiveConcatRepairInvalid": "repair-invalid",
+    "additiveConcatProjectBoth": "project-both",
+    "additiveConcatFirstReturn": "first-return",
+}
 OPERATIONS = {
     "additiveDecompose": additive_decompose,
-    "additivePrefixDecompose": additive_prefix_decompose,
-    "additiveConcatDecompose": additive_concat_decompose,
-    "additiveConcatRepairInvalid": additive_concat_repair,
-    "additiveConcatProjectBoth": additive_concat_project,
-    "additiveConcatFirstReturn": additive_concat_first_return,
     "multiplicativeDecompose": multiplicative_decompose,
 }
+for name, preset_name in SECTION_PRESETS.items():
+    OPERATIONS[name] = SectionDecomposition(name == "additivePrefixDecompose", PRESETS[preset_name])
+
+
+def configured_operation(operation, *, preset=None, closure=None, trigger=None, strategy=None):
+    rules = OPERATIONS[operation]
+    if isinstance(rules, SectionDecomposition):
+        base = SECTION_PRESETS[operation] if preset is None else preset
+        options = section_options(base, closure=closure, trigger=trigger, strategy=strategy)
+        return SectionDecomposition(rules.shared_first, options)
+    if any(option is not None for option in (preset, closure, trigger, strategy)):
+        raise ValueError("Section options apply only to shared-first and concatenated summands.")
+    return rules
 
 
 @dataclass
@@ -105,11 +116,12 @@ def describe(infon):
     }
 
 
-def run_tests(operation, start_size, end_size, apply_ghosts=False):
+def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
     """Yield records as each case finishes, including structurally invalid results."""
     if not 1 <= start_size <= end_size:
         raise ValueError("require 1 <= start size <= end size")
-    rules = OPERATIONS[operation]
+    rules = configured_operation(operation, **options)
+    settings = {"section_options": rules.options.record()} if isinstance(rules, SectionDecomposition) else {}
     if hasattr(rules, "check_result"):
         check_key, check_pair = "result_check", rules.check_result
     else:
@@ -126,13 +138,14 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
             before = all_cases.total_tests
             for split in rules.splits(parent):
                 record = {"type": "test", "test": all_cases.total_tests + 1, "operation": operation,
-                          "ghosts": apply_ghosts, "parent": parent_record, "split": split}
+                          "ghosts": apply_ghosts, **settings, "parent": parent_record, "split": split}
                 left, right = rules.decompose(parent, split, apply_ghosts)
                 for side, projection in (("left", left), ("right", right)):
                     child = projection.infon
+                    match_options = {"strategy_applied": True} if projection.strategy_triggered and apply_ghosts else {}
                     if not child.isValid():
                         status = "invalid"
-                    elif rules.matches(parent, split, side, child):
+                    elif rules.matches(parent, split, side, child, **match_options):
                         status = "correct"
                     else:
                         status = "incorrect"
@@ -144,6 +157,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                             for m in moves
                         ],
                     }
+                    if projection.strategy_triggered is not None:
+                        record[side]["strategy_triggered"] = projection.strategy_triggered
                 if check_pair is not None:
                     record[check_key] = check_pair(parent, left.infon, right.infon)
                 all_cases.record(record, check_key)
@@ -154,7 +169,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                 yield record
             if all_cases.total_tests == before:
                 parents_without_splits += 1
-    yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
+    yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts, **settings,
            "start_size": start_size, "end_size": end_size, "parents_without_splits": parents_without_splits,
            **all_cases.summary(check_key), "without_singleton_children": without_singletons.summary(check_key)}
 
@@ -166,11 +181,19 @@ def main():
     parser.add_argument("--end-size", type=int, required=True)
     parser.add_argument("--ghosts", action=argparse.BooleanOptionalAction, default=False,
                         help="apply the reported forward ghost moves (default: off)")
+    parser.add_argument("--preset", choices=PRESETS, help="starting settings for either additive section experiment")
+    parser.add_argument("--closure", choices=CLOSURES, help="initial cycle closure on the inherited frame")
+    parser.add_argument("--trigger", choices=TRIGGERS, nargs="+", help="when to plan, one choice or LEFT RIGHT")
+    parser.add_argument("--strategy", choices=STRATEGIES, nargs="+", help="how to choose links and frame, one choice or LEFT RIGHT")
     args = parser.parse_args()
     if not 1 <= args.start_size <= args.end_size:
         parser.error("require 1 <= start size <= end size")
-    for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts):
-        print(json.dumps(record))
+    options = dict(preset=args.preset, closure=args.closure, trigger=args.trigger, strategy=args.strategy)
+    try:
+        for record in run_tests(args.operation, args.start_size, args.end_size, args.ghosts, **options):
+            print(json.dumps(record))
+    except ValueError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

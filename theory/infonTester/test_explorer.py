@@ -28,8 +28,8 @@ class ExplorerTests(unittest.TestCase):
         with urlopen(self.base + path + "?" + urlencode(params)) as response:
             return response.read()
 
-    def run_range(self, operation, start, end):
-        options = {"operation": operation, "start": start, "end": end, "ghosts": False}
+    def run_range(self, operation, start, end, *, ghosts=False, **settings):
+        options = {"operation": operation, "start": start, "end": end, "ghosts": ghosts, **settings}
         request = Request(self.base + "/api/run", data=json.dumps(options).encode(),
                           headers={"Content-Type": "application/json"})
         with urlopen(request) as response:
@@ -100,6 +100,26 @@ class ExplorerTests(unittest.TestCase):
         self.assertEqual(row["left"]["cycles"], [[0, 5, 4]])
         self.assertEqual(row["right"]["cycles"], [[3, 2, 1]])
         self.assertEqual(row["sum_check"], {"left": 2, "right": 2, "parent": 5, "status": "incorrect"})
+
+    def test_custom_rules_survive_reload_and_export(self):
+        options = dict(closure="first-return", trigger=["invalid", "always"], strategy=["wrap-count", "parent-projection"])
+        run = self.run_range("additivePrefixDecompose", 5, 8, ghosts=True, section_options=options)
+        state = json.loads(self.request("/api/status"))
+        self.assertEqual(state["section_options"], options)
+        self.assertEqual(state["summary"]["section_options"], options)
+        cli = subprocess.check_output([sys.executable, str(HERE / "infTester.py"), "additivePrefixDecompose",
+                                       "--start-size", "5", "--end-size", "8", "--ghosts", "--closure", "first-return",
+                                       "--trigger", *options["trigger"], "--strategy", *options["strategy"]])
+        self.assertEqual(self.request("/api/export", run=run), cli)
+
+    def test_bad_options_preserve_the_current_run(self):
+        run = self.run_range("additiveConcatFirstReturn", 4, 4)
+        for op, options in (("multiplicativeDecompose", {"trigger": "always"}),
+                            ("additiveConcatDecompose", {"strategy": ["wrap-count"] * 3}),
+                            ("additivePrefixDecompose", {"trigger": "wrong-sum"})):
+            with self.assertRaises(ValueError):
+                self.server.runs.start(dict(operation=op, start=4, end=4, ghosts=True, section_options=options))
+        self.assertEqual(self.server.runs.snapshot()["id"], run)
 
 
 if __name__ == "__main__":

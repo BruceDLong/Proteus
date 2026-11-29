@@ -2,16 +2,17 @@
 
 import unittest
 
-import additive_concat_decompose as concat
-import additive_concat_first_return as first_return
-import additive_concat_project as concat_project
-import additive_concat_repair as concat_repair
 import additive_decompose as additive
-import additive_prefix_decompose as prefix
 import multiplicative_decompose as product
 from infon_ghosts import plan_ghosts
 from infon_model import Infon, Singlet, make_frame
 from infTester import OPERATIONS, run_tests
+
+prefix = OPERATIONS["additivePrefixDecompose"]
+concat = OPERATIONS["additiveConcatDecompose"]
+concat_repair = OPERATIONS["additiveConcatRepairInvalid"]
+concat_project = OPERATIONS["additiveConcatProjectBoth"]
+first_return = OPERATIONS["additiveConcatFirstReturn"]
 
 
 class SingletTests(unittest.TestCase):
@@ -235,6 +236,32 @@ class SingletTests(unittest.TestCase):
             self.assertIsNone(right.infon.getValue())
             self.assertEqual(first_return.check_sum(parent, left.infon, right.infon)["status"], "invalid")
             self.assertEqual(right.moves_needed, ())
+
+    def test_trigger_and_strategy_can_vary_independently(self):
+        # Both inherited halves of *8+3 are invalid. Holding the trigger
+        # fixed, projection and wrap-count produce different child readings.
+        options = dict(closure="first-return", trigger="invalid", strategy=["parent-projection", "wrap-count"])
+        for ghosts in (False, True):
+            rows = run_tests("additiveConcatDecompose", 8, 8, ghosts, **options)
+            row = next(r for r in rows if r["parent"]["infon"] == "*8+3" and r["split"]["left"] == 4)
+            self.assertEqual(row["section_options"]["trigger"], ["invalid", "invalid"])
+            for side, moves in (("left", 1), ("right", 2)):
+                self.assertTrue(row[side]["strategy_triggered"])
+                self.assertEqual(len(row[side]["ghost_moves_needed"]), moves)
+            self.assertEqual(row["sum_check"], {"left": 1 if ghosts else None, "right": 2 if ghosts else None,
+                                                "parent": 3, "status": "correct" if ghosts else "invalid"})
+
+    def test_zero_moves_can_still_trigger_a_closure_change_on_just_one_side(self):
+        for ghosts in (False, True):
+            rows = run_tests("additiveConcatDecompose", 5, 5, ghosts, closure="first-return",
+                             trigger=["always", "never"], strategy="parent-projection")
+            row = next(r for r in rows if r["parent"]["infon"] == "*5+2" and r["split"]["left"] == 2)
+            self.assertTrue(row["left"]["strategy_triggered"])
+            self.assertFalse(row["right"]["strategy_triggered"])
+            self.assertEqual(row["left"]["ghost_moves_needed"], [])
+            self.assertEqual(row["left"]["cycles"], [[0], [2]] if ghosts else [[0, 2]])
+            self.assertEqual(row["right"]["cycles"], [[4, 1, 3]])
+            self.assertEqual(row["left"]["status"], "correct")
 
     def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
         parent = Infon.from_size_value(5, 2, make_frame(5))

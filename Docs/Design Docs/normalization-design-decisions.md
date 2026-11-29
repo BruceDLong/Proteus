@@ -5860,3 +5860,26 @@ First return gives the cycles `0 → 2 → 0` and `4 → 1 → 3 → 4`, each wi
 a reading of one. For `*6+2` cut after `0, 2`, the suffix retains the self-link
 on `4` and the cycle `1 → 3 → 5 → 1`. These cannot give a common step in its
 frame, so the sum is unreadable.
+
+### Configure the section rules independently
+
+Shared-first and concatenated summands now use one implementation. The cut
+determines the selected singlets. The starting closure is either the existing
+section-traversal rule or first return within each parent cycle. For each
+child independently, the trigger can be always, only if the inherited child
+is invalid, or never. A triggered strategy plans either a projection of parent
+links onto child slots or a rotation based on wraps of the selected walk.
+Both use the existing earliest-forward placement. The parent sum is checked
+after both children are built.
+
+The original mixed preset projects the left child on every cut and counts
+wraps on the right only when invalid. Repair-invalid uses the latter rule on
+both children. Project-both uses the former on both. The first-return preset
+keeps the inherited first-return closure on both children with triggers off.
+The previous operation names remain CLI aliases for these settings.
+
+Ghosts off shows inherited structures and records any planned moves. A
+triggered strategy can change cycle closures with zero moves, so each child
+also records whether its strategy triggered. The CLI accepts one trigger or
+strategy for both children, or two in left-to-right order. JSON cases and
+summaries record the effective closure, triggers and strategies.
