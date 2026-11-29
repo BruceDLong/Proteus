@@ -23,6 +23,20 @@ dt { font-weight:600 } dd { margin:0; overflow-wrap:anywhere; font-family:monosp
 summary { cursor:pointer; font-weight:650 } details { border-top:1px solid #dce3dd; padding:.65rem 0 }
 details dl { margin-top:.6rem } a { color:#24583e } #message { color:#813b24 }
 @media(max-width:520px){dl{display:block} dd{margin-bottom:.5rem}}
+
+.summand { border:1px solid #c8d4cb; border-radius:.5rem; padding:.7rem; margin-top:.65rem; cursor:pointer }
+.summand.chosen { border-color:#67409c; background:#faf7ff }
+.summand button { background:transparent; padding:.2rem 0; color:#254235; font-weight:650 }
+.diagram { display:flex; align-items:center; min-width:0 }
+.row-labels { flex:none; font:600 .8rem/1 system-ui; display:grid; gap:48px; padding-right:.6rem }
+.diagram-scroll { overflow-x:auto; min-width:0 }
+.diagram svg { display:block }
+.diagram line { stroke:#80978a; stroke-width:1.6 }
+.diagram circle { fill:white; stroke:#80978a }
+.diagram text { text-anchor:middle; dominant-baseline:central; font:12px monospace; fill:#20392e }
+.diagram .lit line { stroke:#68389b; stroke-width:3 }
+.diagram .lit circle { fill:#68389b; stroke:#452366 }
+.diagram .lit text { fill:white; font-weight:bold }
 </style>
 </head>
 <body><main>
@@ -121,8 +135,35 @@ function rows(pairs) {
   for(const [label,value] of pairs) dl.append(node('dt',label),node('dd',value));
   return dl;
 }
-function structure(x) {
-  return rows([['Frame','['+x.frame.join(' ')+']'],['Value cycles',x.cycles.map(c=>'('+c.join(' → ')+')').join(' ')]]);
+function svgNode(tag,attrs) {
+  const item=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for (const [key,value] of Object.entries(attrs)) item.setAttribute(key,value);
+  return item;
+}
+// Each group contains a frame occurrence, its value occurrence and their identity link.
+function diagram(infon,name) {
+  const wrap=node('div'), labels=node('div'), scroll=node('div');
+  wrap.className='diagram'; labels.className='row-labels'; scroll.className='diagram-scroll';
+  labels.append(node('span','Frame'),node('span','Value'));
+  const pitch=Math.max(36,12+8*String(Math.max(...infon.frame)).length);
+  const width=infon.frame.length*pitch+(infon.cycles.length-1)*9;
+  const svg=svgNode('svg',{width,height:96,role:'img','aria-label':name+
+    '. Frame '+infon.frame.join(', ')+'. Value cycles '+infon.cycles.map(c=>'('+c.join(', ')+')').join(' ')});
+  const positions=new Map(infon.frame.map((s,i)=>[s,pitch*(i+.5)]));
+  let column=0;
+  infon.cycles.forEach((cycle,index)=>{
+    for (const id of cycle) {
+      const top=positions.get(id),bottom=pitch*(column++ +.5)+index*9;
+      const group=svgNode('g',{'data-id':id});
+      group.append(svgNode('line',{x1:top,y1:31,x2:bottom,y2:65}));
+      for (const [x,y] of [[top,18],[bottom,78]]) {
+        group.append(svgNode('circle',{cx:x,cy:y,r:pitch/2-5}));
+        const label=svgNode('text',{x,y});label.textContent=id;group.append(label);
+      }
+      svg.append(group);
+    }
+  });
+  scroll.append(svg);wrap.append(labels,scroll);return wrap;
 }
 function render() {
   const output=document.querySelector('#output'),message=document.querySelector('#message');
@@ -131,7 +172,7 @@ function render() {
     const shared=document.querySelector('input[name=mode]:checked').value==='shared';
     const {current,steps,parts}=compose(document.querySelector('#operands').value,shared);
     const panel=node('article'), answer=node('output',reading(current)); answer.id='answer';
-    panel.append(node('h2',shared?'Shared-0 result':'Concatenated result'),answer,structure(current));
+    panel.append(node('h2',shared?'Shared-0 result':'Concatenated result'),answer,diagram(current,'Result'));
     const trace=node('article');trace.append(node('h2','Join steps'));
     function edgeList(es){return es.map(([s,t])=>s+' → '+t).join(', ') || 'None';}
     for (const step of steps) {
@@ -140,9 +181,30 @@ function render() {
         rows([['Left backward links',edgeList(step.leftEdges)],['Right backward links',edgeList(step.rightEdges)]]));
       trace.append(detail);
     }
-    const inputs=node('details');inputs.append(node('summary','Operand frames and cycles'));
-    for(const part of parts) inputs.append(node('h3',reading(part)),structure(part));
-    trace.append(inputs);output.append(panel,trace);
+    const summands=node('article');
+    summands.append(node('h2','Summands'),node('p','Select a summand to highlight its singlets in the result. Gaps in the Value row separate cycles.'));
+    let selected=null;
+    parts.forEach((part,index)=>{
+      const card=node('div'),button=node('button','Summand '+(index+1)+' · '+reading(part));
+      card.className='summand';button.type='button';button.setAttribute('aria-pressed','false');
+      card.append(button,diagram(part,button.textContent));summands.append(card);
+      card.onclick=()=>{
+        const next=selected===card?null:card;
+        if (selected) {
+          selected.classList.remove('chosen');
+          selected.querySelector('button').setAttribute('aria-pressed','false');
+          for (const g of selected.querySelectorAll('.lit')) g.classList.remove('lit');
+        }
+        selected=next;
+        if (selected) {
+          selected.classList.add('chosen');button.setAttribute('aria-pressed','true');
+          for (const g of card.querySelectorAll('[data-id]')) g.classList.add('lit');
+        }
+        const ids=new Set(selected?part.frame:[]);
+        for (const g of panel.querySelectorAll('[data-id]')) g.classList.toggle('lit',ids.has(Number(g.dataset.id)));
+      };
+    });
+    output.append(panel,summands,trace);
   } catch(error) { message.textContent=error.message; }
 }
 document.querySelector('#form').onsubmit=e=>{e.preventDefault();render()};
