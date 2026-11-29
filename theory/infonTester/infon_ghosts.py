@@ -18,9 +18,9 @@ class Projection:
     moves_needed: tuple[GhostMove, ...]
 
 
-def plan_ghosts(parent_frame, desired_frame):
-    """Place each selected identity at its earliest occurrence after the previous one."""
-    slots = {s: i for i, s in enumerate(parent_frame)}
+def plan_ghosts(parent_frame, desired_frame, *, start_slot=0):
+    """Plan forward lifts from one turn of the parent, numbered from start_slot."""
+    slots = {s: i for i, s in enumerate(parent_frame, start_slot)}
     moves = []
     previous = -1
     for singlet in desired_frame:
@@ -33,11 +33,11 @@ def plan_ghosts(parent_frame, desired_frame):
     return tuple(moves)
 
 
-def project_child(parent_frame, cycles, desired_frame, apply_ghosts):
-    """Drop unused singlets, optionally moving the selected ones before compaction."""
+def project_child(parent_frame, cycles, desired_frame, apply_ghosts, *, start_slot=0):
+    """Project one turn. For a rotated parent_frame, start_slot is its original offset."""
     chosen = set(desired_frame)
-    positions = {s: i for i, s in enumerate(parent_frame) if s in chosen}
-    moves = plan_ghosts(parent_frame, desired_frame)
+    positions = {s: i for i, s in enumerate(parent_frame, start_slot) if s in chosen}
+    moves = plan_ghosts(parent_frame, desired_frame, start_slot=start_slot)
     if apply_ghosts:
         for move in moves:
             positions[move.singlet] = move.target

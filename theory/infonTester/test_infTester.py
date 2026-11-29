@@ -2,6 +2,7 @@
 
 import unittest
 
+import additive_concat_decompose as concat
 import additive_decompose as additive
 import additive_prefix_decompose as prefix
 import multiplicative_decompose as product
@@ -101,6 +102,47 @@ class SingletTests(unittest.TestCase):
         self.assertEqual(other, right)
         self.assertEqual(prefix.check_sum(parent, raw.infon, right.infon)["status"], "incorrect")
         self.assertEqual(prefix.check_sum(parent, lifted.infon, right.infon)["status"], "correct")
+
+    def test_concat_cuts_partition_the_actual_parent_walk(self):
+        for size, value in ((1, 0), (2, 0), (6, 2), (7, 5)):
+            frame = tuple(Singlet(90 - i) for i in range(size))
+            parent = Infon.from_size_value(size, value, frame)
+            splits = list(concat.splits(parent))
+            self.assertEqual(splits, [{"left": k, "right": size - k} for k in range(1, size)])
+            for split in splits:
+                for ghosts in (False, True):
+                    left, right = (p.infon for p in concat.decompose(parent, split, ghosts))
+                    self.assertEqual(len(left.frame), split["left"])
+                    self.assertEqual(len(right.frame), split["right"])
+                    self.assertTrue(set(left.frame).isdisjoint(right.frame))
+                    self.assertEqual(left.traversal() + right.traversal(), parent.traversal())
+                    self.assertIs(right.frame[0], parent.traversal()[split["left"]])
+                    if value == 0 or split["left"] == 1:
+                        self.assertEqual(left.getValue(), 0)
+                    if value == 0 or split["right"] == 1:
+                        self.assertEqual(right.getValue(), 0)
+
+    def test_concat_suffix_wrap_and_additional_ghost_moves(self):
+        parent = Infon.from_size_value(6, 2, make_frame(6))
+        a, b, c, d, e, f = parent.frame
+        # The suffix begins at c. Its first inherited turn already includes
+        # b at parent position 7. This wrap takes no ghost move.
+        _, right = concat.decompose(parent, {"left": 1, "right": 5}, False)
+        self.assertEqual(right.infon.frame, (c, d, e, f, b))
+        self.assertEqual(right.moves_needed, ())
+        self.assertEqual(right.infon.getValue(), 2)
+        # Cut after a,c instead. The suffix now starts at e.
+        split = {"left": 2, "right": 4}
+        _, raw = concat.decompose(parent, split, False)
+        left, repaired = concat.decompose(parent, split, True)
+        self.assertEqual(raw.infon.frame, (e, f, b, d))
+        self.assertIsNone(raw.infon.getValue())
+        self.assertEqual(repaired.infon.frame, (e, d, b, f))
+        self.assertEqual(repaired.infon.cycles, ((e, b), (d, f)))
+        self.assertEqual(raw.moves_needed, repaired.moves_needed)
+        self.assertEqual([(m.singlet, m.source, m.target) for m in repaired.moves_needed],
+                         [(b, 7, 13), (f, 5, 17)])
+        self.assertEqual(concat.check_sum(parent, left.infon, repaired.infon)["status"], "correct")
 
     def test_prefix_right_ghost_repairs_an_unreadable_suffix(self):
         parent = Infon.from_size_value(5, 2, make_frame(5))

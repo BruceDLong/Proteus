@@ -5781,3 +5781,22 @@ For `*4+1` and a prefix of two, the inherited children read one each. With
 ghosts on, the same left singlets form two self-links and read zero.
 This distinction keeps a failed additive hypothesis observable even when
 both children are individually valid.
+
+## Concatenated summands experiment (2026-11-28)
+
+`additiveConcatDecompose` makes every cut between successive singlets of the
+parent's flattened value traversal. The prefix and suffix each retain their
+selected parent identities, and concatenating them reproduces the parent walk.
+A size-`n` parent has `n - 1` cuts. For `*6+2`, the middle cut selects
+`[0, 2, 4]` and `[1, 3, 5]`. Each child reads `*3+1`.
+
+Both additive prefix experiments use the same closure and ghost rules so
+their results can be compared. The suffix starts its inherited frame at its
+own first singlet and continues in cyclic parent-frame order. That first turn
+sets its source positions. Additional forward lifts count as ghosts and use
+absolute positions in the repeated parent frame.
+
+The sum check reads both completed children. For child sizes `k` and `n - k`,
+the largest possible sum of their readings is `(k - 1) + (n - k - 1) = n - 2`.
+Thus a parent reading `n - 1` already gives a counterexample. The middle cut
+of `*6+5` yields two valid `*3+2` children with a combined reading of four.

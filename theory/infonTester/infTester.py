@@ -3,10 +3,12 @@
 
     python3 theory/infonTester/infTester.py additiveDecompose --start-size 3 --end-size 16
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
 
 Sizes are inclusive. Whole-coset splits list zero-based parent cycle indices.
-Prefix splits give child sizes including their shared first singlet.
+Shared-first splits count the first singlet in both children. Concatenated
+splits count every singlet in exactly one child. Both report a sum check.
 Multiplicative splits give the sizes of the two phase-zero sections.
 Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
@@ -17,6 +19,7 @@ import argparse
 from dataclasses import asdict, dataclass
 import json
 
+import additive_concat_decompose
 import additive_decompose
 import additive_prefix_decompose
 import multiplicative_decompose
@@ -26,6 +29,7 @@ from infon_model import Infon, make_frame
 OPERATIONS = {
     "additiveDecompose": additive_decompose,
     "additivePrefixDecompose": additive_prefix_decompose,
+    "additiveConcatDecompose": additive_concat_decompose,
     "multiplicativeDecompose": multiplicative_decompose,
 }
 
@@ -66,6 +70,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
     if not 1 <= start_size <= end_size:
         raise ValueError("require 1 <= start size <= end size")
     rules = OPERATIONS[operation]
+    check_sum = getattr(rules, "check_sum", None)
     stats = {"left": Stats(), "right": Stats()}
     sum_checks = {"correct": 0, "incorrect": 0, "invalid": 0}
     total = parents_without_splits = 0
@@ -97,8 +102,8 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                             for m in moves
                         ],
                     }
-                if rules is additive_prefix_decompose:
-                    check = rules.check_sum(parent, left.infon, right.infon)
+                if check_sum is not None:
+                    check = check_sum(parent, left.infon, right.infon)
                     record["sum_check"] = check
                     sum_checks[check["status"]] += 1
                 yield record
@@ -108,7 +113,7 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                "start_size": start_size, "end_size": end_size, "total_tests": total,
                "parents_without_splits": parents_without_splits,
                "left": asdict(stats["left"]), "right": asdict(stats["right"])}
-    if rules is additive_prefix_decompose:
+    if check_sum is not None:
         summary["sum_checks"] = sum_checks
     yield summary
 

@@ -73,6 +73,17 @@ class ExplorerTests(unittest.TestCase):
         for i, expected in enumerate(failures):
             self.assertEqual(json.loads(self.request("/api/case", parent=parent, offset=i, **query)), expected)
 
+    def test_concatenated_summands_mismatch_and_singleton(self):
+        run = self.run_range("additiveConcatDecompose", 1, 6)
+        summary = json.loads(self.request("/api/status"))["summary"]
+        self.assertEqual((summary["total_tests"], summary["parents_without_splits"]), (70, 1))
+        query = dict(run=run, parent="*6+5", filter="sum_mismatch")
+        row = json.loads(self.request("/api/case", offset=2, **query))
+        self.assertEqual(row["split"], {"left": 3, "right": 3})
+        self.assertEqual(row["left"]["cycles"], [[0, 5, 4]])
+        self.assertEqual(row["right"]["cycles"], [[3, 2, 1]])
+        self.assertEqual(row["sum_check"], {"left": 2, "right": 2, "parent": 5, "status": "incorrect"})
+
 
 if __name__ == "__main__":
     unittest.main()

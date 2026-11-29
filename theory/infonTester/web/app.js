@@ -73,7 +73,7 @@ function updateOverview() {
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
   $("total").textContent = number(run.count);
-  $("sum-filter").hidden = run.operation !== "additivePrefixDecompose";
+  $("sum-filter").hidden = !["additivePrefixDecompose", "additiveConcatDecompose"].includes(run.operation);
   const sums = summary?.sum_checks;
   $("sum-summary").hidden = !sums;
   if (sums) {
@@ -335,6 +335,8 @@ function childCard(row, side) {
   } else if (row.operation === "additivePrefixDecompose") {
     assignment = side === "left" ? "Prefix length " + split
                                   : "Shared singlet " + row.parent.frame[0] + " · suffix length " + (split - 1);
+  } else if (row.operation === "additiveConcatDecompose") {
+    assignment = (side === "left" ? "Prefix length " : "Suffix length ") + split;
   }
   card.append(head, element("strong", child.infon, "infon"), element("p", assignment, "assign"));
   card.append(viewRows(child, capitalize(side) + " child"));
