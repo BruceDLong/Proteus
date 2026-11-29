@@ -43,7 +43,7 @@ function buildRuleControls() {
     trigger: {always: "Always", invalid: "Only if child is invalid",
               "wrong-sum": "Wrong sum and this child must change", never: "Never"},
     strategy: {"parent-projection": "Project parent links", "wrap-count": "Count frame wraps",
-               "parent-frame-crossings": "Count parent-frame crossings"}
+               "parent-frame-crossings": "Count parent-frame crossings", "crossing-reassignment": "Reassign full-turn crossing"}
   };
   for (const side of sides) {
     for (const [key, items] of Object.entries(choices)) {
@@ -69,7 +69,14 @@ function updateRuleControls() {
   const options = selectedRules();
   const same = rule => rule.closure === options.closure && rule.on_wrong_sum === options.on_wrong_sum && sides.every((side, i) =>
     rule.trigger[i] === options.trigger[i] && rule.strategy[i] === options.strategy[i]);
-  $("preset").value = Object.keys(sectionCatalog.presets).find(key => same(sectionCatalog.presets[key])) ?? "custom";
+  const preset = Array.from($("preset").options).find(option => {
+    const reference = option.dataset;
+    const matchesRun = !reference.operation || (reference.operation === $("operation").value &&
+      $("start").valueAsNumber === Number(reference.start) && $("end").valueAsNumber === Number(reference.end) &&
+      $("ghosts").checked === (reference.ghosts === "true"));
+    return matchesRun && sectionCatalog.presets[option.value] && same(sectionCatalog.presets[option.value]);
+  });
+  $("preset").value = preset?.value ?? "custom";
   for (const side of sides) {
     $(side + "-strategy").disabled = $(side + "-trigger").disabled || $(side + "-trigger").value === "never";
   }
@@ -79,6 +86,9 @@ function showRules(operation, saved) {
   const preset = sectionCatalog.operations[operation];
   $("section-options").hidden = !preset;
   if (!preset) return;
+  for (const id of ["left-strategy", "right-strategy", "on-wrong-sum"]) {
+    $(id).querySelector('option[value="crossing-reassignment"]').hidden = operation === "additivePrefixDecompose";
+  }
   const options = saved ?? sectionCatalog.presets[preset];
   $("closure").value = options.closure;
   $("on-wrong-sum").value = options.on_wrong_sum ?? "";
@@ -183,10 +193,10 @@ async function observe(snapshot, preferred) {
     $("filter").value = "all";
     // Older runs may name a concatenated preset as their operation.
     $("operation").value = run.operation.startsWith("additiveConcat") ? "additiveConcatDecompose" : run.operation;
-    showRules(run.operation, run.section_options ?? run.summary?.section_options);
     $("start").value = run.start;
     $("end").value = run.end;
     $("ghosts").checked = run.ghosts;
+    showRules(run.operation, run.section_options ?? run.summary?.section_options);
     showError("");
   }
   updateOverview();
@@ -416,6 +426,11 @@ function childCard(row, side) {
     if (child.strategy_triggered) decision = row.ghosts ? "Applied" : "Planned (ghosts off)";
     field("Ghost strategy", decision);
   }
+  if (child.reassigned_crossing) {
+    const {source, target} = child.reassigned_crossing;
+    const owner = side === "left" ? "counted at target" : "excluded at source";
+    field(row.ghosts ? "Reassigned crossing" : "Planned reassignment", source + " → " + target + " · " + owner);
+  }
   // Show the actual edge used to start getValue(), even if a later edge
   // fails validation. The displayed infon and verdict always come from Python.
   const origin = child.frame[0];
@@ -538,9 +553,20 @@ try {
   buildRuleControls();
   $("operation").onchange = () => showRules($("operation").value);
   $("section-options").onchange = event => {
-    if (event.target === $("preset")) showRules($("operation").value, sectionCatalog.presets[$("preset").value]);
-    else updateRuleControls();
+    if (event.target !== $("preset")) return updateRuleControls();
+    const option = $("preset").selectedOptions[0];
+    const reference = option.dataset;
+    if (reference.operation) {
+      $("operation").value = reference.operation;
+      $("start").value = reference.start;
+      $("end").value = reference.end;
+      $("ghosts").checked = reference.ghosts === "true";
+    }
+    showRules($("operation").value, sectionCatalog.presets[option.value]);
   };
+  for (const id of ["start", "end", "ghosts"]) {
+    $(id).addEventListener("input", () => { if (!$("section-options").hidden) updateRuleControls(); });
+  }
   const current = await api("/api/status");
   // The opening example uses a real run. Refreshing reconnects to the latest run.
   if (current.status === "idle") await launch(null, "*6+2");

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from infon_ghosts import GhostMove, Projection, project_child
-from infon_model import Infon, place_traversal
+from infon_model import Infon, Singlet, place_traversal
 
 
 def rotated_slots(size, advance):
@@ -52,18 +52,36 @@ def parent_turn(parent, origin):
     return start, parent.frame[start:] + parent.frame[:start]
 
 
+def crossing_owners(parent, right=()):
+    """Assign each crossing to its source, optionally reassigning a full suffix's exit edge."""
+    rank = {s: i for i, s in enumerate(parent.frame)}
+    edges = {s: t for s, t in parent.successors().items() if rank[t] < rank[s]}
+    # If every suffix source crosses, all noncrossing sources are on the left.
+    # The left needs at least two so that accepting one more crossing fits.
+    if right and all(s in edges for s in right) and len(parent.frame) - len(edges) >= 2:
+        # A whole cycle cannot descend at every edge. This suffix lies in
+        # one partial cycle, whose last edge returns to its start on the left.
+        source = right[-1]
+        target = edges[source]
+        owners = tuple(target if s is source else s for s in edges)
+        return owners, (source, target)
+    return tuple(edges), None
+
+
 @dataclass(frozen=True)
 class SectionPlan:
     inherited: Infon
     planned: Infon
     moves: tuple[GhostMove, ...]
     triggered: bool
+    reassigned_crossing: tuple[Singlet, Singlet] | None = None
 
     def result(self, apply_ghosts):
-        return Projection(self.planned if apply_ghosts else self.inherited, self.moves, self.triggered)
+        return Projection(self.planned if apply_ghosts else self.inherited, self.moves, self.triggered,
+                          self.reassigned_crossing)
 
 
-def plan_section(parent, selected, closure, trigger, strategy):
+def plan_section(parent, selected, closure, trigger, strategy, *, reassignment=None):
     start, turn = parent_turn(parent, selected[0])
     chosen = set(selected)
     frame = tuple(s for s in turn if s in chosen)
@@ -74,15 +92,12 @@ def plan_section(parent, selected, closure, trigger, strategy):
     if trigger in ("never", "wrong-sum") or (trigger == "invalid" and inherited.isValid()):
         return SectionPlan(inherited, inherited, (), False)
 
+    reassigned_edge = None
     if strategy == "parent-projection":
         links = projected_slot_links(turn, parent.successors(), len(selected))
-    elif strategy == "parent-frame-crossings":
-        # Both children use the original parent frame boundary. Assign each
-        # parent edge to its source, even when its target is in the other child.
-        rank = {s: i for i, s in enumerate(parent.frame)}
-        successors = parent.successors()
-        crossings = sum(rank[successors[source]] < rank[source] for source in selected)
-        links = rotated_slots(len(selected), crossings)
+    elif strategy in ("parent-frame-crossings", "crossing-reassignment"):
+        owners, reassigned_edge = reassignment if strategy == "crossing-reassignment" else crossing_owners(parent)
+        links = rotated_slots(len(selected), sum(s in chosen for s in owners))
     else:  # wrap-count
         rank = {s: i for i, s in enumerate(frame)}
         # Include the return edge from the last selected singlet to the first.
@@ -91,7 +106,7 @@ def plan_section(parent, selected, closure, trigger, strategy):
 
     plan = place_traversal(selected, links)
     projection = project_child(turn, plan.cycles, plan.frame, True, start_slot=start)
-    return SectionPlan(inherited, projection.infon, projection.moves_needed, True)
+    return SectionPlan(inherited, projection.infon, projection.moves_needed, True, reassigned_edge)
 
 
 def matches_first_return(parent, child):

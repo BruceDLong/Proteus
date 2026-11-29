@@ -5924,3 +5924,21 @@ belongs to exactly one child. If every edge assigned to a child crosses,
 its rotation is a full turn and reads zero. Across sizes 1–24 with the
 strategy always applied to both children, 3,780 of 4,600 sums matched.
 Excluding cuts with a `*1+0` child, 3,482 of 4,004 matched.
+
+### Reassign a crossing at the end of a disjoint suffix
+
+The `crossing-reassignment` strategy starts with the same parent edges and
+boundary. If every suffix source crosses and at least two prefix sources do
+not, count the suffix's closing edge at its target on the left. A whole cycle
+cannot descend on every edge, so such a suffix ends in exactly one edge back
+to the prefix. The two noncrossing prefix sources leave room for this transfer.
+The parent links and the partition determine ownership before the children are
+built. Each side using the strategy counts the owners in its own section and
+uses the existing slot rotation and forward ghost planner.
+
+In case 64, the edge `3 → 1` changes ownership. The children read `*4+3`
+and `*2+1`. The case inspector and JSON record both ends of that edge. The
+explorer preset selects concatenated cuts, sizes 1–24, ghosts on, both
+triggers set to always, and the sum retry off. It gives 4,324 correct sums
+in 4,600 cuts, or 3,773 in 4,004 cuts without a `*1+0` child. All 276
+remaining cuts exceed the maximum sum for their child sizes.

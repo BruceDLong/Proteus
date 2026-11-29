@@ -313,6 +313,25 @@ class SingletTests(unittest.TestCase):
         self.assertEqual(right.infon.cycles, ((frame[5],), (frame[3],)))
         self.assertEqual((left.infon.getValue(), right.infon.getValue()), (2, 0))
 
+    def test_crossing_reassignment_moves_only_the_exit_edge_in_case_64(self):
+        # Reversed labels exercise frame position and singlet identity.
+        frame = tuple(reversed(make_frame(6)))
+        a, b, c, d, e, f = frame
+        parent = Infon.from_size_value(6, 4, frame)  # (a e c) (b f d); the suffix is f, d.
+        rules = configured_operation("additiveConcatDecompose", preset="crossing-reassignment")
+        split = {"left": 4, "right": 2}
+        left, right = rules.decompose(parent, split, True)
+        self.assertEqual((left.reassigned_crossing, right.reassigned_crossing), ((d, b), (d, b)))
+        self.assertEqual(left.infon.cycles, ((a, e, c, b),))
+        self.assertEqual(right.infon.cycles, ((f, d),))
+        self.assertEqual((left.infon.getValue(), right.infon.getValue()), (3, 1))
+        preview = rules.decompose(parent, split, False)
+        inherited = concat.decompose(parent, split, False)
+        for planned, applied, original in zip(preview, (left, right), inherited):
+            self.assertEqual(planned.infon, original.infon)
+            self.assertEqual(planned.moves_needed, applied.moves_needed)
+            self.assertEqual(planned.reassigned_crossing, applied.reassigned_crossing)
+
     def test_trigger_and_strategy_can_vary_independently(self):
         # Both inherited halves of *8+3 are invalid. Holding the trigger
         # fixed, projection and wrap-count produce different child readings.

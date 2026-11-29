@@ -17,6 +17,7 @@ class Projection:
     infon: Infon
     moves_needed: tuple[GhostMove, ...]
     strategy_triggered: bool | None = None  # Section experiments also report plans with zero moves.
+    reassigned_crossing: tuple[Singlet, Singlet] | None = None
 
 
 def plan_ghosts(parent_frame, desired_frame, *, start_slot=0):

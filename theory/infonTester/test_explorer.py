@@ -112,9 +112,25 @@ class ExplorerTests(unittest.TestCase):
                                        "--trigger", *options["trigger"], "--strategy", *options["strategy"]])
         self.assertEqual(self.request("/api/export", run=run), cli)
 
+    def test_crossing_reassignment_reference_run(self):
+        run = self.run_range("additiveConcatDecompose", 1, 24, ghosts=True,
+                             section_options={"preset": "crossing-reassignment"})
+        summary = json.loads(self.request("/api/status"))["summary"]
+        self.assertEqual(summary["total_tests"], 4600)
+        self.assertEqual(summary["sum_checks"], {"correct": 4324, "incorrect": 276, "invalid": 0})
+        filtered = summary["without_singleton_children"]
+        self.assertEqual(filtered["total_tests"], 4004)
+        self.assertEqual(filtered["sum_checks"], {"correct": 3773, "incorrect": 231, "invalid": 0})
+        case = json.loads(self.request("/api/case", run=run, parent="*6+4", offset=3))
+        self.assertEqual(case["test"], 64)
+        self.assertEqual(case["left"]["reassigned_crossing"], {"source": 3, "target": 1})
+        impossible = json.loads(self.request("/api/case", run=run, parent="*6+5", filter="sum_impossible"))
+        self.assertNotIn("reassigned_crossing", impossible["right"])
+
     def test_bad_options_preserve_the_current_run(self):
         run = self.run_range("additiveConcatFirstReturn", 4, 4)
         for op, options in (("multiplicativeDecompose", {"trigger": "always"}),
+                            ("additivePrefixDecompose", {"preset": "crossing-reassignment"}),
                             ("additiveConcatDecompose", {"strategy": ["wrap-count"] * 3}),
                             ("additivePrefixDecompose", {"trigger": "unknown"}),
                             ("additiveConcatDecompose", {"on_wrong_sum": "unknown"})):

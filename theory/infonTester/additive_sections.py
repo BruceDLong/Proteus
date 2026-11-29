@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass
 
-from prefix_sections import check_sum, matches_first_return, plan_section, sum_diagnosis
+from prefix_sections import check_sum, crossing_owners, matches_first_return, plan_section, sum_diagnosis
 
 
 CLOSURES = ("section", "first-return")
 TRIGGERS = ("always", "invalid", "never", "wrong-sum")
-STRATEGIES = ("parent-projection", "wrap-count", "parent-frame-crossings")
+STRATEGIES = ("parent-projection", "wrap-count", "parent-frame-crossings", "crossing-reassignment")
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,8 @@ PRESETS = {
     "repair-invalid": SectionOptions(trigger=("invalid", "invalid"), strategy=("wrap-count", "wrap-count")),
     "project-both": SectionOptions(trigger=("always", "always"), strategy=("parent-projection", "parent-projection")),
     "first-return": SectionOptions(closure="first-return", trigger=("never", "never")),
+    "crossing-reassignment": SectionOptions(trigger=("always", "always"),
+                                           strategy=("crossing-reassignment", "crossing-reassignment")),
 }
 
 
@@ -62,6 +64,10 @@ class SectionDecomposition:
     options: SectionOptions
     check_sum = staticmethod(check_sum)
 
+    def __post_init__(self):
+        if self.shared_first and "crossing-reassignment" in (*self.options.strategy, self.options.on_wrong_sum):
+            raise ValueError("Crossing reassignment requires disjoint concatenated summands.")
+
     def splits(self, parent):
         # A shared origin contributes one slot to each child.
         total_slots = len(parent.frame) + (1 if self.shared_first else 0)
@@ -83,7 +89,10 @@ class SectionDecomposition:
     def decompose_with_trace(self, parent, split, apply_ghosts):
         sections = self.sections(parent, split)
         options = self.options
-        plans = [plan_section(parent, selected, options.closure, trigger, strategy)
+        reassignment = None
+        if "crossing-reassignment" in (*options.strategy, options.on_wrong_sum):
+            reassignment = crossing_owners(parent, right=sections[1])
+        plans = [plan_section(parent, selected, options.closure, trigger, strategy, reassignment=reassignment)
                  for selected, trigger, strategy in zip(sections, options.trigger, options.strategy)]
         trace = None
         if options.on_wrong_sum or "wrong-sum" in options.trigger:
@@ -95,7 +104,8 @@ class SectionDecomposition:
             for i, side in enumerate(("left", "right")):
                 strategy = options.strategy[i] if options.trigger[i] == "wrong-sum" else options.on_wrong_sum
                 if strategy and diagnosis in (side, "both"):
-                    plans[i] = plan_section(parent, sections[i], options.closure, "always", strategy)
+                    plans[i] = plan_section(parent, sections[i], options.closure, "always", strategy,
+                                            reassignment=reassignment)
                     retried.append(side)
             trace = {"before": before, "diagnosis": diagnosis, "retried": retried}
         return tuple(plan.result(apply_ghosts) for plan in plans), trace

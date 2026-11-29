@@ -5,6 +5,7 @@
     python3 theory/infonTester/infTester.py additivePrefixDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 7 --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset first-return
+    python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --ghosts --preset crossing-reassignment
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --trigger invalid --strategy parent-projection --ghosts
     python3 theory/infonTester/infTester.py additiveConcatDecompose --end-size 24 --preset repair-invalid --on-wrong-sum parent-projection --ghosts
     python3 theory/infonTester/infTester.py multiplicativeDecompose --end-size 12 --ghosts
@@ -166,6 +167,9 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False, **options):
                     }
                     if projection.strategy_triggered is not None:
                         record[side]["strategy_triggered"] = projection.strategy_triggered
+                    if projection.reassigned_crossing is not None:
+                        source, target = projection.reassigned_crossing
+                        record[side]["reassigned_crossing"] = {"source": source.label, "target": target.label}
                 if check_pair is not None:
                     record[check_key] = check_pair(parent, left.infon, right.infon)
                 if check_key == "sum_check":
