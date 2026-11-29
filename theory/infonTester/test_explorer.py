@@ -56,6 +56,23 @@ class ExplorerTests(unittest.TestCase):
             self.assertEqual(row["left"]["status"], status)
             self.assertEqual(row["right"]["status"], "correct")
 
+    def test_product_result_counts_export_and_mismatch_filter(self):
+        run = self.run_range("multiplicativeDecompose", 1, 12)
+        *cases, summary = [json.loads(line) for line in self.request("/api/export", run=run).splitlines()]
+        self.assertEqual(summary["result_checks"], {"correct": 250, "incorrect": 5, "invalid": 9})
+        self.assertEqual(summary["without_singleton_children"]["result_checks"],
+                         {"correct": 95, "incorrect": 5, "invalid": 9})
+        for status, count in summary["result_checks"].items():
+            self.assertEqual(sum(r["result_check"]["status"] == status for r in cases), count)
+        query = dict(run=run, filter="result_mismatch")
+        parents = json.loads(self.request("/api/parents", q="*6+3", **query))
+        self.assertEqual(parents["parents"], [{"infon": "*6+3", "count": 1}])
+        bad = json.loads(self.request("/api/case", parent="*6+3", **query))
+        self.assertEqual((bad["result_check"]["value"], bad["result_check"]["parent"]), (5, 3))
+        unreadable = json.loads(self.request("/api/case", run=run, parent="*8+3", filter="invalid"))
+        self.assertEqual(unreadable["result_check"]["status"], "invalid")
+        self.assertIsNone(unreadable["result_check"]["value"])
+
     def test_shared_prefix_sum_filter_and_export(self):
         run = self.run_range("additivePrefixDecompose", 5, 5)
         cases = [json.loads(line) for line in self.request("/api/export", run=run).splitlines()]

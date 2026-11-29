@@ -13,6 +13,8 @@ Shared-first splits count the first singlet in both children. Concatenated
 splits count every singlet in exactly one child. All additive modes report
 how many child pairs read back to the parent value in sum_checks.correct.
 Multiplicative splits give the sizes of the two phase-zero sections.
+result_checks.correct counts pairs that reconstruct both the parent's size
+and its reading (left reading times right size plus right reading).
 Frame and cycle entries are singlet labels local to the test's parent. Each
 cycle closes back to its first entry. A ghost move counts one singlet placed
 at a later occurrence in the repeated parent frame, however many turns away.
@@ -72,22 +74,23 @@ class CaseStats:
     tests_needing_ghosts: int = 0
     left: Stats = field(default_factory=Stats)
     right: Stats = field(default_factory=Stats)
-    sum_checks: dict = field(default_factory=lambda: dict(correct=0, incorrect=0, invalid=0))
+    checks: dict = field(default_factory=lambda: dict(correct=0, incorrect=0, invalid=0))
 
-    def record(self, case):
+    def record(self, case, check_key):
         self.total_tests += 1
         left, right = case["left"], case["right"]
         if left["ghost_moves_needed"] or right["ghost_moves_needed"]:
             self.tests_needing_ghosts += 1
         for child, stats in ((left, self.left), (right, self.right)):
             stats.record(child["status"], child["ghost_moves_needed"], case["ghosts"])
-        if "sum_check" in case:
-            self.sum_checks[case["sum_check"]["status"]] += 1
+        if check_key in case:
+            self.checks[case[check_key]["status"]] += 1
 
-    def summary(self, with_sums):
+    def summary(self, check_key):
         counts = asdict(self)
-        if not with_sums:
-            del counts["sum_checks"]
+        checks = counts.pop("checks")
+        if check_key:
+            counts[check_key + "s"] = checks
         return counts
 
 
@@ -104,7 +107,11 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
     if not 1 <= start_size <= end_size:
         raise ValueError("require 1 <= start size <= end size")
     rules = OPERATIONS[operation]
-    check_sum = getattr(rules, "check_sum", None)
+    if hasattr(rules, "check_result"):
+        check_key, check_pair = "result_check", rules.check_result
+    else:
+        check_pair = getattr(rules, "check_sum", None)
+        check_key = "sum_check" if check_pair else None
     all_cases = CaseStats()
     without_singletons = CaseStats()
     parents_without_splits = 0
@@ -134,20 +141,19 @@ def run_tests(operation, start_size, end_size, apply_ghosts=False):
                             for m in moves
                         ],
                     }
-                if check_sum is not None:
-                    record["sum_check"] = check_sum(parent, left.infon, right.infon)
-                all_cases.record(record)
+                if check_pair is not None:
+                    record[check_key] = check_pair(parent, left.infon, right.infon)
+                all_cases.record(record, check_key)
                 # Compare the whole child's structural reading. A self-link
                 # inside a larger infon can also occur in a retained case.
                 if record["left"]["infon"] != "*1+0" and record["right"]["infon"] != "*1+0":
-                    without_singletons.record(record)
+                    without_singletons.record(record, check_key)
                 yield record
             if all_cases.total_tests == before:
                 parents_without_splits += 1
-    with_sums = check_sum is not None
     yield {"type": "summary", "operation": operation, "ghosts": apply_ghosts,
            "start_size": start_size, "end_size": end_size, "parents_without_splits": parents_without_splits,
-           **all_cases.summary(with_sums), "without_singleton_children": without_singletons.summary(with_sums)}
+           **all_cases.summary(check_key), "without_singleton_children": without_singletons.summary(check_key)}
 
 
 def main():

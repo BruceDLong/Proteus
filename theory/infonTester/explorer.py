@@ -29,6 +29,7 @@ FILTERS = {
     "incorrect": "(ls = 'incorrect' OR rs = 'incorrect')",
     "invalid": "(ls = 'invalid' OR rs = 'invalid')", "ghosts": "ghosts > 0",
     "sum_mismatch": "json_extract(line, '$.sum_check.status') = 'incorrect'",
+    "result_mismatch": "json_extract(line, '$.result_check.status') = 'incorrect'",
 }
 
 

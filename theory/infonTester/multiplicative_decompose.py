@@ -47,3 +47,18 @@ def matches(parent, split, side, child):
                 and landing in parent.frame[row_start:row_start + right])
     # The right reading names its column.
     return child.traversal() == order[::left] and landing in parent.frame[reading::right]
+
+
+def check_result(parent, left, right):
+    """Rejoin the two completed children. The right frame supplies the radix."""
+    a, b = left.getValue(), right.getValue()
+    target = parent.getValue()
+    radix = len(right.frame)
+    size = len(left.frame) * radix
+    value = None
+    status = "invalid"
+    if a is not None and b is not None and target is not None:
+        value = a * radix + b
+        status = "correct" if size == len(parent.frame) and value == target else "incorrect"
+    return {"left": a, "right": b, "radix": radix, "size": size,
+            "value": value, "parent": target, "status": status}

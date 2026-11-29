@@ -5740,6 +5740,11 @@ because zero and one can have the same flattened traversal.
 The multiplicative control uses the phase-zero divisor prefix and quotient
 stride from `theory/infonExper.dog`. Projecting actual parent successor links
 onto the rows and columns of the factor frame supplies the child cycle slots.
+The multiplicative **Correct results** count reads the completed child
+frames and values. A pair rejoins its parent when the child sizes multiply
+to the parent size and the left reading times the right frame size plus
+the right reading equals the parent reading. A pair with an unreadable child
+is counted separately. Both overview rows use this same check.
 Both experiments use the same ghost rule. Place each selected identity at
 its earliest forward occurrence in the desired frame order. Count one move
 for each singlet lifted, retaining both parent positions in the log. A whole

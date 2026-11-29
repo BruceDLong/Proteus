@@ -66,11 +66,12 @@ function summaryTable(summary, label) {
 function renderStatsRow(prefix, summary, count) {
   const cell = name => $(prefix + name);
   cell("total").textContent = number(count);
-  const sums = summary?.sum_checks;
-  cell("sum-summary").hidden = !sums;
-  if (sums) {
-    cell("correct-sums").textContent = number(sums.correct);
-    cell("sum-other").textContent = "Incorrect " + number(sums.incorrect) + " · Unreadable " + number(sums.invalid);
+  const checks = summary?.result_checks ?? summary?.sum_checks;
+  cell("sum-summary").hidden = !checks;
+  if (checks) {
+    cell("check-label").textContent = summary.result_checks ? "Correct results" : "Correct sums";
+    cell("correct-sums").textContent = number(checks.correct);
+    cell("sum-other").textContent = "Incorrect " + number(checks.incorrect) + " · Unreadable " + number(checks.invalid);
   }
   for (const side of sides) {
     const stats = summary?.[side];
@@ -94,6 +95,7 @@ function updateOverview() {
   $("cancel").disabled = run.status === "stopping";
   for (const input of $("config").querySelectorAll("input,select")) input.disabled = busy;
   $("sum-filter").hidden = summary ? !summary.sum_checks : !run.operation.startsWith("additive");
+  $("result-filter").hidden = summary ? !summary.result_checks : run.operation !== "multiplicativeDecompose";
   renderStatsRow("", summary, run.count);
   $("unsplit").textContent = "Parents without splits · " + (summary ? number(summary.parents_without_splits) : "—");
   const filtered = summary?.without_singleton_children;
@@ -397,15 +399,20 @@ function renderStructure(row) {
   }
   $("plot").replaceChildren(...row.parent.cycles.map((cycle, i) => cycleFigure(cycle, i, memberships)));
   $("children").replaceChildren(...sides.map(side => childCard(row, side)));
-  const sum = row.sum_check;
-  $("sum-check").hidden = !sum;
-  if (sum) {
-    const verdict = {correct: "Matches parent", incorrect: "Sum mismatch", invalid: "Unreadable child"};
-    const equation = sum.status === "invalid"
-      ? (sum.left ?? "?") + " + " + (sum.right ?? "?") + " · parent " + sum.parent
-      : sum.left + " + " + sum.right + (sum.status === "correct" ? " = " : " ≠ ") + sum.parent;
-    $("sum-check").replaceChildren(element("span", "Child sum", "field-label"),
-      element("strong", equation), element("span", verdict[sum.status], "badge " + sum.status));
+  const product = row.result_check;
+  const check = product ?? row.sum_check;
+  $("sum-check").hidden = !check;
+  if (check) {
+    const verdict = {correct: "Matches parent", incorrect: product ? "Result mismatch" : "Sum mismatch", invalid: "Unreadable child"};
+    const firstTerm = product ? (check.left ?? "?") + " × " + check.radix : (check.left ?? "?");
+    const matchesValue = product ? check.value === check.parent : check.status === "correct";
+    const comparison = check.status === "invalid" ? " · parent " : (matchesValue ? " = " : " ≠ ");
+    const equation = firstTerm + " + " + (check.right ?? "?") + comparison + check.parent;
+    $("sum-check").replaceChildren(element("span", product ? "Joined value" : "Child sum", "field-label"),
+      element("strong", equation), element("span", verdict[check.status], "badge " + check.status));
+    if (product && check.size !== row.parent.frame.length) {
+      $("sum-check").append(element("span", "Joined size " + check.size + " ≠ parent size " + row.parent.frame.length));
+    }
   }
   updateTrace(selectedSinglet);
 }

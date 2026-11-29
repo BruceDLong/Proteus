@@ -70,6 +70,15 @@ class SingletTests(unittest.TestCase):
             self.assertEqual(raw.infon.cycles, lifted.infon.cycles)
             self.assertIs(lifted.infon.frame[-1], p.frame[1])
 
+    def test_product_result_requires_matching_size_and_mixed_radix_reading(self):
+        parent = Infon.from_size_value(12, 7, make_frame(12))
+        left, right = product.decompose(parent, {"left": 4, "right": 3}, True)
+        check = product.check_result(parent, left.infon, right.infon)
+        self.assertEqual(check, {"left": 2, "right": 1, "radix": 3, "size": 12,
+                                 "value": 7, "parent": 7, "status": "correct"})
+        wrong_size = Infon.from_size_value(16, 7, make_frame(16))
+        self.assertEqual(product.check_result(wrong_size, left.infon, right.infon)["status"], "incorrect")
+
     def test_prefix_shares_only_origin_and_includes_both_singleton_endpoints(self):
         for size, value in ((1, 0), (4, 0), (6, 2), (7, 5)):
             # Arbitrary labels ensure only frame position and identity affect the result.
@@ -266,11 +275,11 @@ class SingletTests(unittest.TestCase):
                         self.assertEqual(counts["tests_needing_ghosts"], sum(n > 0 for n in moves))
                         self.assertEqual(counts["ghost_operations_needed"], sum(moves))
                         self.assertEqual(counts["ghost_operations_applied"], sum(moves) if ghosts else 0)
-                    if "sum_check" in kept[0]:
-                        for status in ("correct", "incorrect", "invalid"):
-                            self.assertEqual(stats["sum_checks"][status], sum(
-                                r["sum_check"]["status"] == status for r in kept))
-                    else:
+                    check_key = "result_check" if operation == "multiplicativeDecompose" else "sum_check"
+                    for status in ("correct", "incorrect", "invalid"):
+                        self.assertEqual(stats[check_key + "s"][status], sum(
+                            r[check_key]["status"] == status for r in kept))
+                    if operation == "multiplicativeDecompose":
                         self.assertNotIn("sum_checks", stats)
 
     def test_two_singleton_children_exclude_the_case_only_once(self):
