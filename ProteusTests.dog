@@ -167,6 +167,7 @@ TestsToRun = `
     unit/embeddedNeighbours/sharedEmpty
     unit/wordArguments/isolation
     unit/wordArguments/invalidCalls
+    unit/wordArguments/alternateHistory
     unit/wordArguments/partial
     unit/parserWords/parameters
     unit/parserWords/invalidParameters
@@ -836,6 +837,22 @@ struct GLOBAL {
         if(locPos == -1){FAIL("Formatted parser error did not include the expected location")}
         return()
     }
+    // Compare just the exact readings and temporal shape requested by a
+    // fixture. Call names, independent-state markers and radix spelling may vary.
+    me bool: sameTestReadings(our infonView: actual, our infonView: expected) <- {
+        if(actual==NULL or expected==NULL or actual!.value!.evalMode!=emLiteral or
+           expected!.value!.evalMode!=emLiteral or actual!.value!.overlayType!=expected!.value!.overlayType){return(false)}
+        if(expected!.value!.overlayType==NUM){return(actual!.value!.num==expected!.value!.num)}
+        if(expected!.value!.overlayType!=LST or actual!.value!.timelike!=expected!.value!.timelike or
+           actual!.value!.tailUnfinished){return(false)}
+        our POV: left <- actual!.value!.items.head
+        our POV: right <- expected!.value!.items.head
+        while(left!=NULL and right!=NULL){
+            if(!sameTestReadings(left!.pItem,right!.pItem)){return(false)}
+            left <- left!.next; right <- right!.next
+        }
+        return(left==NULL and right==NULL)
+    }
     me void: testLine(me string: testName, our Agent: agent, me string: in, me string: expected, me bool: doNorm, me InfonPrintMode: printMode<-ipmCompressed) <- {
         our infonView: testInfon <- parseAndExtract(testName, in)
         if(testInfon==NULL){FAIL("Syntax Error in input: "+in)}
@@ -848,6 +865,13 @@ struct GLOBAL {
             if(state.outcome==worldError){FAIL("ENGINE_ERROR: "+state.detail)}
             if(state.outcome==worldWaiting or state.outcome==worldReady or state.outcome==worldCancelled){
                 FAIL("UNSETTLED: "+state.detail)
+            }
+            if(startsWith(expected,"<READINGS> ")){
+                our infonView: readings <- parseAndExtract(testName,expected.subStr(11,expected.size()-11))
+                if(state.outcome!=worldComplete or !sameTestReadings(testInfon,readings)){
+                    FAIL("Expected complete "+expected+"; got "+toString(testInfon)+" "+state.detail)
+                }
+                return()
             }
             if(expected=="<PARTIAL>"){
                 if(state.outcome!=worldPartial){FAIL("Expected a partial result")}
@@ -3357,6 +3381,63 @@ struct GLOBAL {
         if(request!.status().outcome!=worldUnsupported or toString(shared.target!.pItem)!=before){FAIL("Borrowed argument literal was modified or lost its scope")}
         agent.endWorldSessions(); modelMngr.clear()
     }
+    void: unit_wordArguments_alternateHistory(me string: testName) <- {
+        me TestProteusCore: core
+        if(!core.initForWorldTest("alternateHistory.pr")){FAIL(core.errorMesg)}
+        me WorldParseResult: parsed <- core.agent!.worldManager.parse("{{T %? 3 %? 10 %?} coupled-five(%prev,{T %? %? %? %?},{T 1| _ _ _})}")
+        if(parsed.target==NULL){FAIL(parsed.error)}
+        our POV: history <- parsed.target!.pItem!.value!.items.head
+        our POV: first <- history!.pItem!.value!.items.head
+        our POV: sharedEndpoint <- first!.next
+        our WorldRequest: answer <- core.agent!.normalize(parsed.target)
+        if(!answer!.complete() or parsed.target!.pItem!.value!.items.head!==history or
+           history!.pItem!.value!.items.head!==first or first!.next!==sharedEndpoint or
+           first!.pItem!.fetchInt()!=1 or sharedEndpoint!.pItem!.fetchInt()!=3 or sharedEndpoint!.next!.pItem!.fetchInt()!=6){
+            FAIL("Inverse differences failed to refine the represented source occurrences: "+answer!.error())
+        }
+        // Retain the parser's actual operand, independently of the expression
+        // header that will be replaced by its normalized reading.
+        me WorldParseResult: shifted <- core.agent!.worldManager.parse("**(_ +2)=5")
+        our infonView: source <- shifted.target!.pItem!.value!.items.head!.pItem
+        answer <- core.agent!.normalize(shifted.target)
+        if(!answer!.complete() or source!.value!.evalMode!=emLiteral or source!.fetchInt()!=3 or source!.infSize!.evalMode==emLiteral){
+            FAIL("An inverse affine result failed to publish its unsized operand")
+        }
+        shifted <- core.agent!.worldManager.parse("**(*4+_ +2)=5")
+        source <- shifted.target!.pItem!.value!.items.head!.pItem
+        answer <- core.agent!.normalize(shifted.target)
+        if(!answer!.complete() or source!.value!.evalMode!=emLiteral or source!.fetchInt()!=3 or source!.infSize!.num!=4){
+            FAIL("A forward interval lost its inverse or the source extent")
+        }
+        me WorldParseResult: conflicting <- core.agent!.worldManager.parse("{{T %? 3 %? 10 16} coupled-five(%prev,{T %? %? %? %?},{T 1| _ _ _})}")
+        me string: original <- toString(conflicting.target!.pItem)
+        answer <- core.agent!.normalize(conflicting.target)
+        if(answer!.status().outcome!=worldRejected or answer!.publications!=0 or toString(conflicting.target!.pItem)!=original){
+            FAIL("Inconsistent histories published provisional readings")
+        }
+        me WorldParseResult: pairDeclaration <- core.agent!.worldManager.parse("{#pair(x,y)={%x %y **(%x +(%y))=7 **(%y -(%x))=1}}")
+        answer <- core.agent!.normalize(pairDeclaration.target)
+        if(!answer!.complete()){FAIL("Could not install affine model")}
+        me List<int>: widths <- [8,32]
+        withEach width in widths{
+            me string: batch <- "{"
+            withEach idx in range 0 .. width{batch <+- "pair(_,_) "}
+            batch <+- "}"
+            parsed <- core.agent!.worldManager.parse(batch)
+            answer <- core.agent!.normalize(parsed.target)
+            if(!answer!.complete() or answer!.readingEquations!=2*width or answer!.readingEliminations>3*width){
+                FAIL("Independent affine components shared elimination work: "+answer!.error())
+            }
+            print("Affine instances=",width," equations=",answer!.readingEquations," eliminations=",answer!.readingEliminations,"\n")
+        }
+        me List<string>: nominalBoundaries <- ["{#metre=_ #second=_ **(metre:2 +(second:3))}", "{#label(x)='text' **(label(1) +1)}"]
+        withEach example in nominalBoundaries{
+            parsed <- core.agent!.worldManager.parse(example)
+            answer <- core.agent!.normalize(parsed.target)
+            if(answer!.status().outcome!=worldUnsupported and answer!.status().outcome!=worldRejected){FAIL("A nominal or text operand lost its requirements")}
+        }
+        core.deInit(); modelMngr.clear()
+    }
     void: unit_wordArguments_partial(me string: testName) <- {
         me Agent: agent; Allocate(agent.identityRegistry); agent.worldManager.control!.identities <- agent.identityRegistry
         me WorldParseResult: declarations <- agent.worldManager.parse("{#ident(item)=%item #fixed(item)=%item=7 #same(item)={%item %item} #grouped(item)={(%item) (%item)}}")
@@ -3373,12 +3454,15 @@ struct GLOBAL {
         me WorldParseResult: caller <- agent.worldManager.parse("{_ fixed(item::%prev)}")
         request <- agent.normalize(caller.target)
         if(!request!.complete() or caller.target!.pItem!.value!.items.head!.pItem!.fetchInt()!=7){FAIL("Argument deduction did not reach the caller's returned occurrence: "+request!.error())}
-        me List<string>: inverse <- ["same():{7 8}", "grouped():{7 8}", "same(_):{7 8}", "ident()=7"]
+        me List<string>: inverse <- ["same():{7 8}", "grouped():{7 8}", "same(_):{7 8}"]
         withEach input in inverse{
             me WorldParseResult: call <- agent.worldManager.parse(input)
             request <- agent.normalize(call.target)
-            if(request!.status().outcome!=worldUnsupported){FAIL("Unproved inverse binding was accepted: "+input+": "+request!.error())}
+            if(request!.status().outcome!=worldRejected or request!.publications!=0){FAIL("Contradictory shared readings were published: "+input)}
         }
+        me WorldParseResult: determined <- agent.worldManager.parse("ident()=7")
+        request <- agent.normalize(determined.target)
+        if(!request!.complete() or determined.target!.pItem!.fetchInt()!=7){FAIL("A required result did not bind its argument")}
         conflict <- agent.worldManager.parse("same(7):{7 8}")
         request <- agent.normalize(conflict.target)
         if(request!.status().outcome!=worldRejected){FAIL("Repeated known argument conflict was not rejected")}

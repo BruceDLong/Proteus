@@ -40,3 +40,9 @@ parameters/recordField, recordField, {#point(x\, y)={x:(%x)\, y:(%y)}}\npoint(3\
 parameters/stringArgument, stringArgument, {#ident(item)=%item}\nident('box')//:ident('box'):'box', -, multi
 parameters/bare, bare, {#fixed(item)=%item=7}\nfixed//:fixed:7, -, multi
 parameters/nestedOccurrence, repeated body at distinct input occurrences, {#step(w)={%w@[2] {1 2 0}@[**(%w@[1] +1)]}}\nstep(step(step({1 _})))@[2]//:0, -, multi
+
+parameters/explicitReverse, later source refines both reads, {#f(x)={%x %x=3}}\nf(_)//:f(_):{3 3}, -, multi
+parameters/sizedReverse, preserve extent on both reads, {#f(x)={%x %x=3}}\nf(*5+_)//:f(*5+_):{*5+3 *5+3}, -, multi
+parameters/explicitConflict, explicit conflict, {#f(x)={%x %x=3}}\nf(4)//:<REJECTED>, -, multi
+parameters/independentUnknowns, separate arguments, {#f(x\,y)={%y %x=3}}\nf(_\,_)//:<PARTIAL>, -, multi
+parameters/nestedNumeric, computed model operand, {#inc(x)=**(%x +1)}\ninc(inc(3))//:inc(inc(3)):5, -, multi

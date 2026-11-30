@@ -8,6 +8,7 @@ struct WorldModelLock: wraps=Nested_Lock_Mutex {}
 #include WorldDemandLayout.dog
 #include WorldExpandedPrint.dog
 #include WorldTemporalAcquisition.dog
+#include WorldReadingInference.dog
 #include WorldTemporalProduction.dog
 #include WorldTemporalViews.dog
 #include WorldGeneratedOccurrences.dog
@@ -193,6 +194,7 @@ struct WorldOpenAlignment {
 // A witness identifies one unknown scalar value without owning its evaluation
 // frame, binding, or model. Repeated occurrences contribute a coefficient.
 struct WorldSummand {
+    me bool: readingOrigin <- false
     // A receiving extent translates each negative displacement once. Store
     // its source so point tests can check both preimages without enumeration.
     our WorldLinearSum: displacement
@@ -206,6 +208,14 @@ struct WorldSumTerm {
     me FlexNum: stride
     me bool: positive <- false
 
+    void: constrain(me WorldBounds: domain, me FlexNum: multiple, me bool: strictlyPositive) <- {
+        bounds <- bounds.intersect(domain)
+        if(multiple>0){
+            if(stride==0){stride <- multiple}
+            else{me FlexNum: ratio <- multiple/stride; stride <- stride*FlexNum(ratio.getNumerator())}
+        }
+        positive <- positive or strictlyPositive
+    }
     me FlexNum: floorOf(me FlexNum: value) <- {
         me BigInt: n <- value.getNumerator(); me BigInt: d <- value.getDenominator()
         me BigInt: quotient <- n/d
@@ -235,15 +245,11 @@ struct WorldLinearSum {
         me FlexNum: stride, me bool: positive) <- {
         our WorldSumTerm: term
         if(terms.containsKey(symbol)){
-            term <- terms.at(symbol); term!.bounds <- term!.bounds.intersect(bounds)
+            term <- terms.at(symbol)
         }else{
-            Allocate(term); term!.symbol <- symbol; term!.bounds <- bounds; terms.insert(symbol,term)
+            Allocate(term); term!.symbol <- symbol; terms.insert(symbol,term)
         }
-        if(stride>0){
-            if(term!.stride==0){term!.stride <- stride}
-            else{me FlexNum: ratio <- stride/term!.stride; term!.stride <- term!.stride*FlexNum(ratio.getNumerator())}
-        }
-        term!.positive <- term!.positive or positive
+        term!.constrain(bounds,stride,positive)
         term!.coefficient <+- coefficient
         if(term!.coefficient==0 and !term!.empty()){terms.erase(symbol)}
     }
@@ -323,7 +329,7 @@ struct WorldArgumentBinding {
     our WorldPosition: caller
     me bool: omitted <- false
     me bool: borrowed <- false
-    // Direct reads of an omitted scalar slot can receive a later checked
+    // Direct reads of a scalar slot can receive a later checked
     // constraint in this application, without replaying normalization.
     me List<our WorldFrame>: unresolvedReads
 }
@@ -763,7 +769,9 @@ struct WorldScalar {
     void: addReadingTo(our WorldLinearSum: sum, me FlexNum: factor) <- {
         if(hasValue){sum!.constant <+- factor*number}
         else if(linearSum!=NULL){sum!.addSum(linearSum,factor)}
+        else if(intervalForm!=NULL){sum!.addSum(intervalForm,factor)}
         else{
+            if(summand==NULL){summand <- readingSource}
             if(summand==NULL){Allocate(summand)}
             sum!.addTerm(summand,factor,bounds(),FlexNum(),false)
         }
@@ -774,6 +782,7 @@ struct WorldScalar {
     me bool: addWholeReadingTo(our WorldLinearSum: sum) <- {
         if(hasValue){sum!.constant <+- number; return(true)}
         if(linearSum==NULL){
+            if(summand==NULL){summand <- readingSource}
             if(summand==NULL){Allocate(summand)}
             sum!.addTerm(summand,FlexNum("1"),bounds(),FlexNum("1"),false); return(true)
         }
@@ -790,7 +799,7 @@ struct WorldScalar {
         return(false)
     }
     void: useSum(our WorldLinearSum: sum) <- {
-        summand <- NULL; hasRange <- false
+        summand <- NULL; readingSource <- NULL; intervalForm <- NULL; hasRange <- false
         withEach term in sum!.terms{
             if(term!.empty()){outcome <- worldRejected; detail <- "Empty numeric operand domain"; return()}
         }
@@ -1222,6 +1231,7 @@ struct WorldRequest {
         withEach bindings in parameterBindings{
             withEach argument in bindings!.arguments{argument!.unresolvedReads.clear()}
         }
+        readingOrigins.clear(); readingDestinations.clear(); readingSystem <- NULL
         parameterBindings.clear(); productionBindingCopies.clear(); productionBindingActive.clear(); productionArgumentScopes.clear()
         previousValue <- NULL; productionSession <- NULL; releaseCheckedViews(); productionScratch.clear()
         releaseTemporalProduction()
@@ -2804,14 +2814,17 @@ struct WorldPOVGraph {
             left.outcome <- worldUnsupported; left.detail <- "Numeric expression needs positive numeric operands"; return(left)
         }
         left.negatedOperand <- NULL
-        if(additive and !right.hasValue){
+        if(!right.hasValue and (additive or (right.hasSize and right.size>=0))){
+            me FlexNum: radix <- FlexNum("1")
+            if(!additive){radix <- right.size}
             our WorldLinearSum:: shifted
-            left.addReadingTo(shifted,FlexNum("1")); right.addReadingTo(shifted,FlexNum("1"))
+            left.addReadingTo(shifted,radix); right.addReadingTo(shifted,FlexNum("1"))
+            if(!additive and left.hasSize){left.size <- left.size*radix}
             left.parameterBindingRequired <- left.parameterBindingRequired or right.parameterBindingRequired
             left.useSum(shifted); return(left)
         }
         if(!right.hasValue){left.outcome <- worldPartial; left.detail <- "Expression operand value is unknown"; return(left)}
-        if(!left.hasValue and (left.linearSum!=NULL or left.summand!=NULL)){
+        if(!left.hasValue and (left.linearSum!=NULL or left.summand!=NULL or (left.readingSource!=NULL and !left.bounds().bounded))){
             me FlexNum: radix <- FlexNum("1")
             if(!additive){
                 if(!right.hasSize or right.size<0){
@@ -2828,6 +2841,12 @@ struct WorldPOVGraph {
             me WorldBounds: result <- left.bounds()
             if(!result.bounded){left.outcome <- worldPartial; left.detail <- "Additive input has no finite value bounds"; return(left)}
             if(result.empty()){left.outcome <- worldRejected; left.detail <- "Empty numeric range"; return(left)}
+            if(!left.hasValue and (left.readingSource!=NULL or left.intervalForm!=NULL)){
+                our WorldLinearSum:: form; form!.constant <- right.number
+                me FlexNum: factor <- FlexNum("1")
+                if(!additive){factor <- right.size}
+                left.addReadingTo(form,factor); left.intervalForm <- form; left.readingSource <- NULL
+            }
             if(!additive){
                 result.low <- result.low*right.size; result.high <- result.high*right.size
                 if(right.size==0){result.point <- true}
@@ -2852,9 +2871,32 @@ struct WorldPOVGraph {
         if(kind==NUM){value.size <- FlexNum("1"); value.explicitSize <- true}
         return(value)
     }
+    // An applied arithmetic definition supplies a reading through its call
+    // name. Other nominal constraints (including units) still need type rules.
+    me WorldScalar: arithmeticReading(me WorldScalar: value, our WorldFrame: selected <- NULL) <- {
+        if(value.nominal!=NULL and value.nominal!.baseDefinition==NULL and selected!=NULL and
+           selected!.correspondenceResult!=NULL and selected!.correspondenceResult!.position!=NULL and
+           value.overlay==NUM and value.arithmeticResult and value.qualifications.isEmpty() and !value.negative and value.pendingChecks==NULL){
+            our infonView: field <- selected!.correspondenceResult!.position!.node!.pItem
+            if(field!.type!=NULL and compareNominal(field!.type,value.nominal)==worldReady){
+                value.nominal <- NULL; value.inheritedName <- false; return(value)
+            }
+        }
+        if(value.nominal==NULL or !value.meaningApplied or value.overlay!=NUM or
+           !value.qualifications.isEmpty() or value.pendingChecks!=NULL or value.negative){return(value)}
+        our infonView: body <- value.nominal!.defToUse
+        if(body!=NULL and value.nominal!.baseDefinition!=NULL and value.nominal!.baseDefinition!.hasParameterList and
+           body!.type==NULL and body!.addedTypes.isEmpty() and body!.wrkList.isEmpty() and
+           (body!.value!.isJoin() or body!.value!.evalMode==emNumericCall)){
+            value.nominal <- NULL; value.meaningApplied <- false; value.inheritedName <- false
+        }
+        return(value)
+    }
     me WorldScalar: appendOperand(me WorldScalar: left, me WorldScalar: right, me bool: additive) <- {
         if(left.emptyProduct and right.emptyProduct){return(left)}
         left <- productIdentity(left,right.overlay); right <- productIdentity(right,left.overlay)
+        if(additive and left.overlay<0 and left.readingSource!=NULL){left.overlay <- NUM}
+        if(additive and right.overlay<0 and right.readingSource!=NULL){right.overlay <- NUM}
         if(left.nominal!=NULL or right.nominal!=NULL){
             left.outcome <- worldUnsupported; left.detail <- "Nominal expression needs type rules"; return(left)
         }
@@ -2969,6 +3011,7 @@ struct WorldPOVGraph {
             frame!.bodyHasSize <- expression.hasSize; frame!.bodySize <- expression.size
         }else{
             if(frame!.operandsRead>1 and expression.overlay==NUM){
+                expression.independent <- false; expression.readingSource <- NULL; expression.arithmeticResult <- true
                 expression.extentApplied <- expression.hasSize
                 expression.explicitSize <- expression.hasSize or frame!.facts.explicitSize
             }
@@ -3210,6 +3253,10 @@ struct WorldPOVGraph {
 
     me WorldScalar: merge(me WorldScalar: left, me WorldScalar: right, our POV: edge, me bool: openHeaderOnly <- false) <- {
         left <- productIdentity(left,right.overlay); right <- productIdentity(right,left.overlay)
+        left.arithmeticResult <- left.arithmeticResult or right.arithmeticResult
+        left.readingProof <- joinReadingProof(left.readingProof,right.readingProof)
+        if(left.readingSource==NULL){left.readingSource <- right.readingSource}
+        if(left.intervalForm==NULL and !left.hasValue){left.intervalForm <- right.intervalForm}
         left.emptyProduct <- left.emptyProduct or right.emptyProduct
         if(!edge!.looseSize()){
             if(left.hasSize){right.receiveDisplacement(left.size)}
@@ -3365,7 +3412,7 @@ struct WorldPOVGraph {
             withEach word in frame!.prerequisite!.facts.qualifications{addNominal(before, word)}
             before.meaningApplied <- true
         }
-        me WorldScalar: result <- merge(before, frame!.prerequisite!.facts, frame!.sourceEdge, openHeaderOnly)
+        me WorldScalar: result <- mergeReadings(request, before, frame!.prerequisite!.facts, frame!.sourceEdge, openHeaderOnly)
         if(result.outcome==worldReady and frame!.prerequisite!.facts.meaningApplied and !frame!.prerequisite!.contextual and
            result.nominal!=NULL and compareNominal(result.nominal, frame!.prerequisite!.facts.nominal)==worldReady){
             result.meaningApplied <- true
@@ -3494,7 +3541,8 @@ struct WorldPOVGraph {
         return(left)
     }
     me WorldScalar: negateOperand(our WorldFrame: operand, me bool: hasReceiver) <- {
-        me WorldScalar: value <- operand!.facts
+        me WorldScalar: value <- arithmeticReading(operand!.facts,operand)
+        if(value.overlay<0 and value.readingSource!=NULL){value.overlay <- NUM}
         if(value.outcome!=worldReady){return(value)}
         if(value.terminalValue!=0 or (value.overlay>=0 and value.overlay!=NUM)){
             value.outcome <- worldRejected; value.detail <- "A signed displacement requires a numeric operand"; return(value)
@@ -3519,7 +3567,7 @@ struct WorldPOVGraph {
             if(value.hasValue and value.hasSize and reading==value.number){value.negatedOperand!.literal <- source}
         }
         if(value.hasValue){value.number <- FlexNum()-value.number}
-        value.summand <- NULL; value.hasRange <- false
+        value.summand <- NULL; value.readingSource <- NULL; value.hasRange <- false
         value.hasSize <- false; value.explicitSize <- false; value.extentApplied <- false
         return(value)
     }
@@ -3574,14 +3622,17 @@ struct WorldPOVGraph {
         result.useSum(sum); return(result)
     }
 
-    void: takeOperand(our WorldRequest: request, our WorldFrame: frame, our WorldFrame: operand) <- {
+    void: takeOperand(our WorldRequest: request, our WorldFrame: frame, our WorldFrame: operand, me bool: arithmeticJoin <- false) <- {
         if(!operand!.facts.hasValue and operand!.facts.overlay==NUM and operand!.facts.summand==NULL and
            operand!.naming!=NULL and operand!.referenceTarget!=NULL){
             if(operand!.referenceTarget!.summand==NULL){Allocate(operand!.referenceTarget!.summand)}
             operand!.facts.summand <- operand!.referenceTarget!.summand
         }
+        me WorldScalar: reading <- operand!.facts
+        if(arithmeticJoin){reading <- arithmeticReading(reading,operand)}
         our infonState: slot <- frame!.node!.pItem!.value
         if(frame!.expressionSlot==1){slot <- frame!.node!.pItem!.infSize}
+        our WorldReadingProof: obligations <- joinReadingProof(frame!.expression.readingProof,operand!.facts.readingProof)
         if(slot!.evalMode==emNumericCall and slot!.numericOp==ncCommonDenominator){
             frame!.expression <- commonDenominator(operand!.facts,request)
         }else if(slot!.evalMode==emNumericCall){
@@ -3672,13 +3723,14 @@ struct WorldPOVGraph {
         }else if(frame!.operandsRead==0){
             if(frame!.expressionSlot==2 and frame!.node!.pItem!.value!.evalMode==emGroup and frame!.node!.pItem!.value!.inverted){
                 frame!.expression <- negateOperand(operand,frame!.facts.hasSize)
-            }else{frame!.expression <- operand!.facts}
+            }else{frame!.expression <- reading}
             if(frame!.expressionSlot==2 and frame!.expression.overlay==LST){adoptListRequirements(frame, operand)}
         }else if(frame!.joining!=NULL and frame!.joining!.evalMode==emSum){
-            frame!.expression <- sumOperand(frame!.expression, operand!.facts)
+            frame!.expression <- sumOperand(frame!.expression, reading)
         }else{
-            frame!.expression <- appendOperand(frame!.expression, operand!.facts, operand!.node!.pItem!.value!.sizeMode==fromContext)
+            frame!.expression <- appendOperand(frame!.expression, reading, operand!.node!.pItem!.value!.sizeMode==fromContext)
         }
+        frame!.expression.readingProof <- obligations
         frame!.operandsRead <+- 1
         if(frame!.expression.outcome!=worldReady){frame!.facts <- frame!.expression}
     }
@@ -3702,7 +3754,7 @@ struct WorldPOVGraph {
                 Allocate(sum)
                 if(frame!.operandsRead>0){sum!.constant <- frame!.expression.number}
             }
-            takeOperand(request,frame,operand)
+            takeOperand(request,frame,operand,list.size>1)
             if(sum!=NULL and !operand!.facts.addWholeReadingTo(sum)){
                 frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Structural sum needs a whole reading"
             }
@@ -3818,8 +3870,9 @@ struct WorldPOVGraph {
     // request's result. Refresh only produced frames and their list summaries;
     // this applies checked facts, never reruns an expression or a list producer.
     void: refreshOccurrenceFacts(our WorldRequest: request) <- {
-        if(request!.edits.isEmpty()){return()}
+        if(request!.edits.isEmpty() and request!.readingSystem==NULL){return()}
         me List<our WorldFrame>: pending; pending.append(request!.root)
+        if(request!.readingSystem!=NULL){withEach update in request!.edits{pending.append(update)}}
         me Set<our WorldFrame>: entered
         me Set<our WorldFrame>: finished
         while(!pending.isEmpty()){
@@ -3827,7 +3880,8 @@ struct WorldPOVGraph {
             if(finished.contains(frame)){pending.popLast(); continue()}
             if(!entered.contains(frame)){
                 entered.insert(frame)
-                if(request!.edits.containsKey(frame!.node!.pItem)){frame!.facts <- request!.edits.at(frame!.node!.pItem)!.facts}
+                if(request!.edits.containsKey(frame!.node!.pItem) and !request!.edits.at(frame!.node!.pItem)!.inferredReading){frame!.facts <- request!.edits.at(frame!.node!.pItem)!.facts}
+                if(request!.readingSystem!=NULL){request!.readingSystem!.resolve(frame!.facts)}
                 if(frame!.facts.overlay==LST and frame!.facts.hasValue){
                     me WorldListCursor: members; members.push(frame!.facts.sequence)
                     me WorldMember: member <- members.nextMember(false)
@@ -3879,15 +3933,20 @@ struct WorldPOVGraph {
             else{request!.outcome <- worldPartial; request!.detail <- "Reference has no established occurrence"}
             return()
         }
-        if(completeFacts(facts, request!.requireSize)){
+        if(completeFacts(facts, request!.requireSize) and (request!.readingSystem==NULL or request!.readingSystem!.openProofs.isEmpty())){
             request!.outcome <- worldComplete
         }else{request!.outcome <- worldPartial}
+        me bool: freeReadings <- request!.readingSystem!=NULL and !request!.readingSystem!.openProofs.isEmpty()
         if(request!.root!.selection!=NULL and request!.root!.unitSelection==NULL and !request!.root!.selection!.oneOf and
            !(request!.root!.selection!.openResult and facts.hasValue and representableFacts(facts)) and
            !request!.root!.acquireOnly and !completeFacts(facts, request!.requireSize)){
             request!.outcome <- worldPartial; request!.detail <- "Selected result still has unresolved work"; return()
         }
         publish(request)
+        if(request!.outcome==worldPartial and freeReadings and (request!.detail=="" or
+           request!.detail=="New member still has unresolved work" or request!.detail=="List result still has unresolved member work")){
+            request!.detail <- "Linear reading constraints retain free operands"
+        }
         if(request!.outcome==worldComplete or request!.outcome==worldPartial){request!.provenance <- request!.root!.correspondenceResult}
     }
 
@@ -3925,7 +3984,19 @@ struct WorldPOVGraph {
             if(job.borrowedDeclaration){continue()}
             // A returned parent must expose the same checked occurrence facts
             // as a write reached through an explicit parameter reference.
-            if(request!.edits.containsKey(job.target!.pItem)){job.frame <- request!.edits.at(job.target!.pItem)}
+            if(request!.edits.containsKey(job.target!.pItem)){
+                our WorldFrame: update <- request!.edits.at(job.target!.pItem)
+                if(update!.inferredReading and update!==job.frame){
+                    // Several views may establish different qualifications on
+                    // the same solved reading. Validate them on the one staged
+                    // publication before writing the original occurrence.
+                    our POV:: equality{942}
+                    me WorldScalar: combined <- merge(job.frame!.facts,update!.facts,equality)
+                    if(combined.outcome!=worldReady){request!.outcome <- combined.outcome; request!.detail <- combined.detail; return()}
+                    update!.facts <- combined
+                }
+                job.frame <- update
+            }
             job.parsedInput <- job.parsedInput or job.frame!.insertedFrame!=NULL
             if(job.frame!.facts.outcome!=worldReady or job.frame!.facts.pendingChecks!=NULL){continue()}
             if(seen.containsKey(job.target!.pItem)){
@@ -4710,6 +4781,7 @@ struct WorldManager {
     // Source frames stay immutable; each occurrence holds its own combined facts.
     our WorldFrame: projectFrame(our WorldRequest: request, our WorldFrame: left) <- {
         our WorldFrame:: pair
+        pair!.inferredReading <- left!.inferredReading
         pair!.deferredValue <- left!.deferredValue
         pair!.referenceTarget <- left!.referenceTarget
         pair!.constraintSource <- left!.constraintSource; pair!.temporalMembers <- left!.temporalMembers
@@ -5419,7 +5491,7 @@ struct WorldManager {
         if(frame!.facts.alternatives!.members.size()>1){
             if((first!.facts.overlay!=NUM and first!.facts.overlay!=STR) or !graph.completeFacts(first!.facts, false)){return()}
             withEach member in frame!.facts.alternatives!.members{
-                if(!graph.completeFacts(member!.facts, false) or first!.facts.hasSize!=member!.facts.hasSize or
+                if(member!.facts.readingProof!==first!.facts.readingProof or !graph.completeFacts(member!.facts, false) or first!.facts.hasSize!=member!.facts.hasSize or
                    graph.compare(first!.facts, member!.facts)!=worldReady or graph.compare(member!.facts, first!.facts)!=worldReady){return()}
             }
         }
@@ -7995,11 +8067,19 @@ struct WorldManager {
                             constraints!.pItem!.viewMode <- vmAny; constraints!.pItem!.cursorMode <- cmNone
                             constraints!.pItem!.parameterName <- ""
                             frame!.parameterConstraints <- makeFrame(request, constraints)
+                            // This header describes the RHS. The argument owns the target states.
+                            frame!.parameterConstraints!.constraintSource <- true
                             frame!.parameterConstraints!.navigation <- frame!.navigation
                             frame!.parameterConstraints!.lexicalParameters <- frame!.lexicalParameters
                             request!.ready.append(frame); request!.ready.append(frame!.parameterConstraints); return()
                         }
                         our POV:: relation{947}; relation!.pItem <- frame!.parameterConstraints!.node!.pItem
+                        if(!frame!.parameterBinding!.immutable and !frame!.parameterValue!.facts.hasValue and
+                           frame!.parameterValue!.facts.overlay==NUM and frame!.parameterValue!.facts.readingSource!=NULL){
+                            our WorldFrame: argumentBase <- projectFrame(request,frame!.parameterValue); argumentBase!.finished <- true
+                            argumentBase!.facts.parameterBindingRequired <- true
+                            frame!.parameterValue <- argumentBase
+                        }
                         frame!.parameterValue <- derivePair(request, frame!.parameterValue, frame!.parameterConstraints, relation)
                         frame!.parameterMerged <- true
                         request!.ready.append(frame); request!.ready.append(frame!.parameterValue); return()
@@ -8011,7 +8091,7 @@ struct WorldManager {
                         our WorldPosition: destination <- graph.position(frame!.parameterBinding!.expression)
                         if(frame!.parameterValue!.correspondenceResult!=NULL and frame!.parameterValue!.correspondenceResult!.position!=NULL){destination <- frame!.parameterValue!.correspondenceResult!.position}
                         if(!frame!.parameterBinding!.immutable and !stageOccurrence(request, destination, frame!.parameterValue)){return()}
-                        if(frame!.parameterBinding!.omitted and frame!.parameterValue!.facts.hasValue and
+                        if(!frame!.parameterBinding!.immutable and frame!.parameterValue!.facts.hasValue and
                            (frame!.parameterValue!.facts.overlay==NUM or frame!.parameterValue!.facts.overlay==STR)){
                             withEach reader in frame!.parameterBinding!.unresolvedReads{
                                 reader!.facts <- frame!.parameterValue!.facts
@@ -8032,8 +8112,13 @@ struct WorldManager {
                         // numeric consumer can constrain it while all uses still share the slot.
                         if((frame!.facts.overlay==NUM or frame!.parameterBinding!.omitted) and
                            !frame!.facts.hasValue and frame!.facts.summand==NULL){
+                            if(frame!.parameterBinding!.summand==NULL){frame!.parameterBinding!.summand <- frame!.facts.readingSource}
                             if(frame!.parameterBinding!.summand==NULL){Allocate(frame!.parameterBinding!.summand)}
                             frame!.facts.summand <- frame!.parameterBinding!.summand
+                            if(!frame!.parameterBinding!.immutable){
+                                frame!.facts.readingSource <- frame!.facts.summand
+                                frame!.facts.summand!.readingOrigin <- true
+                            }
                         }
                         // A bare argument reference can itself be an exclusion.
                         // Refined references already apply this qualification
@@ -8045,11 +8130,11 @@ struct WorldManager {
                         frame!.correspondenceResult <- frame!.parameterValue!.correspondenceResult
                         // A selector on a forwarded argument needs the actual occurrence
                         // and its caller scope, even when that argument was a literal.
-                        if(frame!.referenceOnly and frame!.correspondenceResult==NULL and !frame!.parameterMerged){
+                        if(frame!.referenceOnly and (frame!.correspondenceResult==NULL or frame!.correspondenceResult!.position==NULL) and !frame!.parameterMerged){
                             Allocate(frame!.correspondenceResult)
                             frame!.correspondenceResult!.position <- frame!.path!.source
                         }
-                        if(frame!.parameterBinding!.omitted and !frame!.parameterBinding!.immutable and
+                        if(!frame!.parameterBinding!.immutable and !item!.invertMatch and
                            !frame!.facts.hasValue and item!.wrkList.isEmpty() and item!.type==NULL){
                             frame!.parameterBinding!.unresolvedReads.append(frame)
                         }
@@ -8390,6 +8475,10 @@ struct WorldManager {
             me bool: hasInput <- input!.value!=NULL and input!.argPos==apNoArgs and ((input!.hasInnrOutr and input!.funcArgs!=NULL) or suppliedProjection) and
                 input!.value!.evalMode==emLiteral and input!.value!.overlayType==LST
             frame!.facts <- graph.read(request, frame!.node, frame!.expressionParent, hasInput, false, frame!.predicateOnly, frame!.navigation)
+            if(frame!.facts.outcome==worldReady and !frame!.facts.hasValue and !input!.parameterBindingRequired and input!.value!.evalMode==emUnknown and
+               (frame!.facts.overlay==NUM or frame!.facts.independent) and input!.type==NULL and !input!.invertMatch){
+                frame!.facts.readingSource <- graph.occurrenceReading(request,frame)
+            }
             if(hasInput and frame!.facts.outcome==worldReady){
                 Allocate(frame!.inputEdge, 941); frame!.inputEdge!.pItem <- input!.funcArgs; frame!.inputEdge!.looseMode <- true
                 if(input!.funcArgs==NULL){frame!.inputEdge <- input!.wrkList[0]; frame!.nextWork <- 1}
@@ -8897,6 +8986,8 @@ struct WorldManager {
             }
             if(frame!.finished and frame!.context!=NULL){graph.leaveActiveContext(request,frame)}
         }
+        if(request!.outcome==worldReady and request!.hasReadingEquations and request!.root!.facts.outcome==worldReady and
+           !request!.root!.referenceOnly and graph.settleReadings(request)){stageSolvedReadings(request)}
         if(request!.outcome==worldReady){graph.finish(request)}
         if(request!.outcome!=worldWaiting){request!.releaseProgress()}
     }

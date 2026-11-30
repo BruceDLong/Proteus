@@ -1,0 +1,268 @@
+// Equality evidence travels with an accepted reading. A speculative candidate
+// can be discarded without asserting its equations on the enclosing request.
+struct WorldReadingProof {
+    our WorldReadingProof: left
+    our WorldReadingProof: right
+    our WorldLinearSum: equation
+}
+struct WorldReadingOrigin {
+    our WorldPosition: position
+    our WorldFrame: source
+    our WorldSummand: symbol
+}
+struct WorldReadingOrigins {me List<our WorldReadingOrigin>: values}
+struct WorldRequest {
+    me Map<our POV, our WorldReadingOrigins>: readingOrigins
+    me Map<our WorldSummand, our WorldReadingOrigin>: readingDestinations
+    our WorldReadingSystem: readingSystem
+    me bool: hasReadingEquations <- false
+    me uint64: readingEquations <- 0
+    me uint64: readingEliminations <- 0
+}
+struct WorldFrame {me bool: inferredReading <- false}
+struct WorldScalar {
+    me bool: arithmeticResult <- false
+    our WorldLinearSum: intervalForm // Coordinate map behind a forward interval.
+    our WorldReadingProof: readingProof
+    // Kept apart from an active symbolic expression so a plain bounded
+    // literal can still participate in ordinary forward interval arithmetic.
+    our WorldSummand: readingSource
+    me bool: equationOperand(me bool: source) <- {
+        return(negatedOperand==NULL and !negative and pendingChecks==NULL and
+            (overlay==NUM or (overlay<0 and source)) and (hasValue or source or linearSum!=NULL or intervalForm!=NULL))
+    }
+}
+struct WorldReadingSystem {
+    me Map<our WorldSummand, our WorldLinearSum>: pivots
+    me Map<our WorldSummand, our WorldSumTerm>: domains
+    me Map<our WorldSummand, FlexNum>: values
+    me List<our WorldSummand>: determined
+    me Set<our WorldReadingProof>: ordered
+    me Set<our WorldReadingProof>: visited
+    me List<our WorldReadingProof>: proofs
+    me Set<our WorldReadingProof>: openProofs
+    me List<our WorldLinearSum>: equations
+    me string: error
+    me uint64: eliminations <- 0
+    void: collect(our WorldReadingProof: proof) <- {
+        if(proof==NULL){return()}
+        me List<our WorldReadingProof>: pending; pending.append(proof)
+        while(!pending.isEmpty()){
+            our WorldReadingProof: current <- pending.last()
+            if(current==NULL){pending.popLast(); continue()}
+            if(!visited.contains(current)){
+                visited.insert(current); pending.append(current!.left); pending.append(current!.right); continue()
+            }
+            pending.popLast()
+            if(!ordered.contains(current)){
+                ordered.insert(current); proofs.append(current)
+                if(current!.equation!=NULL){equations.append(current!.equation)}
+            }
+        }
+    }
+    // Each pivot row contains only free columns and its own unit pivot.
+    // Eliminate against rows incident on a participating symbol.
+    me bool: solve() <- {
+        me Map<our WorldSummand, our WorldReadingRows>: incident
+        withEach equation in equations{
+            our WorldLinearSum:: row; row!.addSum(equation,FlexNum("1"))
+            withEach term in equation!.terms{
+                if(!domains.containsKey(term!.symbol)){
+                    our WorldSumTerm:: domain; domain! <- term!; domains.insert(term!.symbol,domain)
+                }else{
+                    our WorldSumTerm: domain <- domains.at(term!.symbol)
+                    domain!.constrain(term!.bounds,term!.stride,term!.positive)
+                    if(domain!.empty()){error <- "Empty numeric operand domain"; return(false)}
+                }
+                if(pivots.containsKey(term!.symbol)){row!.addSum(pivots.at(term!.symbol),-term!.coefficient); eliminations <+- 1}
+            }
+            if(row!.terms.isEmpty()){
+                if(row!.constant!=0){error <- "Inconsistent linear reading constraints"; return(false)}
+                continue()
+            }
+            our WorldSummand: pivot
+            me FlexNum: divisor
+            withEach term in row!.terms{pivot <- term!.symbol; divisor <- term!.coefficient; break()}
+            if(divisor==0){error <- "Empty numeric operand domain"; return(false)}
+            our WorldLinearSum:: normalized; normalized!.addSum(row,FlexNum("1")/divisor)
+            if(incident.containsKey(pivot)){
+                withEach previous in incident.at(pivot)!.rows{
+                    me FlexNum: factor <- previous!.terms.at(pivot)!.coefficient
+                    previous!.addSum(normalized,-factor); eliminations <+- 1
+                    withEach term in normalized!.terms{
+                        if(term!.symbol===pivot){continue()}
+                        if(!incident.containsKey(term!.symbol)){our WorldReadingRows:: users; incident.insert(term!.symbol,users)}
+                        if(previous!.terms.containsKey(term!.symbol)){incident.at(term!.symbol)!.rows.insert(previous)}
+                        else{incident.at(term!.symbol)!.rows.erase(previous)}
+                    }
+                }
+                incident.erase(pivot)
+            }
+            pivots.insert(pivot,normalized)
+            withEach term in normalized!.terms{
+                if(term!.symbol===pivot){continue()}
+                if(!incident.containsKey(term!.symbol)){our WorldReadingRows:: users; incident.insert(term!.symbol,users)}
+                incident.at(term!.symbol)!.rows.insert(normalized)
+            }
+        }
+        withEach row in pivots{
+            if(row!.terms.size()==1){
+                withEach term in row!.terms{
+                    me FlexNum: value <- -row!.constant
+                    our WorldSumTerm: domain <- domains.at(term!.symbol)
+                    me WorldBounds: point; point.bounded <- true; point.point <- true; point.low <- value; point.high <- value
+                    if(!domain!.bounds.contains(point) or (domain!.positive and value<=0)){
+                        error <- "Solution outside numeric operand domain"; return(false)
+                    }
+                    if(domain!.stride>0){
+                        me FlexNum: count <- value/domain!.stride
+                        if(count.getDenominator()!=1){error <- "Solution outside numeric operand lattice"; return(false)}
+                    }
+                    values.insert(term!.symbol,value); determined.append(term!.symbol)
+                }
+            }
+        }
+        if(values.size()!=domains.size()){
+            withEach proof in proofs{
+                if(openProofs.contains(proof!.left) or openProofs.contains(proof!.right)){openProofs.insert(proof); continue()}
+                if(proof!.equation!=NULL){
+                    withEach term in proof!.equation!.terms{
+                        if(!values.containsKey(term!.symbol)){openProofs.insert(proof); break()}
+                    }
+                }
+            }
+        }
+        return(true)
+    }
+    void: resolve(their WorldScalar: facts) <- {
+        if(facts!.outcome!=worldReady){return()}
+        if(openProofs.contains(facts!.readingProof)){
+            facts!.outcome <- worldPartial; facts!.detail <- "Linear reading constraints retain free operands"; return()
+        }
+        if(facts!.hasValue){return()}
+        me FlexNum: value
+        if(facts!.linearSum!=NULL){
+            value <- facts!.linearSum!.constant
+            withEach term in facts!.linearSum!.terms{
+                if(!values.containsKey(term!.symbol)){return()}
+                value <+- term!.coefficient*values.at(term!.symbol)
+            }
+        }else{
+            our WorldSummand: symbol <- facts!.summand
+            if(symbol==NULL){symbol <- facts!.readingSource}
+            if(symbol==NULL or !values.containsKey(symbol)){return()}
+            value <- values.at(symbol)
+        }
+        facts!.overlay <- NUM; facts!.hasValue <- true; facts!.number <- value
+        facts!.linearSum <- NULL; facts!.parameterBindingRequired <- false
+    }
+}
+struct WorldReadingRows {me Set<our WorldLinearSum>: rows}
+struct WorldPOVGraph {
+    me bool: settleReadings(our WorldRequest: request) <- {
+        our WorldReadingSystem:: system
+        me List<our WorldFrame>: pending; pending.append(request!.root)
+        withEach update in request!.edits{pending.append(update)}
+        me Set<our WorldFrame>: seen
+        while(!pending.isEmpty()){
+            our WorldFrame: frame <- pending.popLast()
+            if(seen.contains(frame)){continue()}
+            seen.insert(frame)
+            if(frame!.facts.outcome!=worldReady){continue()}
+            if(frame!.facts.alternatives!=NULL){
+                withEach branch in frame!.facts.alternatives!.members{
+                    if(branch!.facts.readingProof!=NULL){
+                        request!.outcome <- worldPartial; request!.detail <- "Alternative readings retain distinct binding obligations"; return(false)
+                    }
+                }
+            }
+            system!.collect(frame!.facts.readingProof)
+            if(frame!.facts.overlay==LST and frame!.facts.sequence!=NULL){
+                me WorldListCursor: members; members.push(frame!.facts.sequence)
+                me WorldMember: member <- members.nextMember(false)
+                while(member.frame!=NULL){pending.append(member.frame); member <- members.nextMember(false)}
+                request!.sequenceVisits <+- members.visits
+            }
+        }
+        if(system!.equations.isEmpty()){return(true)}
+        request!.readingEquations <- system!.equations.size()
+        me bool: feasible <- system!.solve(); request!.readingEliminations <- system!.eliminations
+        if(!feasible){request!.outcome <- worldRejected; request!.detail <- system!.error; return(false)}
+        request!.readingSystem <- system
+        return(true)
+    }
+    our WorldReadingProof: joinReadingProof(our WorldReadingProof: left, our WorldReadingProof: right) <- {
+        if(left==NULL){return(right)}
+        if(right==NULL or left===right){return(left)}
+        our WorldReadingProof:: proof; proof!.left <- left; proof!.right <- right; return(proof)
+    }
+    our WorldSummand: occurrenceReading(our WorldRequest: request, our WorldFrame: frame) <- {
+        our WorldPosition: at <- frame!.navigation
+        if(at==NULL){at <- position(frame!.node); at!.parameters <- frame!.lexicalParameters}
+        else if(at!.node!==frame!.node){at <- position(frame!.node,at)}
+        our POV: key <- at!.node
+        if(!request!.readingOrigins.containsKey(key)){our WorldReadingOrigins:: entries; request!.readingOrigins.insert(key,entries)}
+        our WorldReadingOrigins: entries <- request!.readingOrigins.at(key)
+        our WorldReadingOrigin: origin
+        withEach candidate in entries!.values{
+            if(sameProofPosition(candidate!.position,at)){origin <- candidate; break()}
+        }
+        if(origin==NULL){
+            Allocate(origin); origin!.position <- at; Allocate(origin!.symbol); origin!.symbol!.readingOrigin <- true
+            entries!.values.append(origin)
+        }
+        // Only directly represented, mutable caller operands can receive a
+        // durable reading. Borrowed template members stay private to the call.
+        if(origin!.source==NULL and at!.writable and frame!.lexicalParameters==NULL and !frame!.constraintSource and !frame!.predicateOnly and
+           !frame!.templateContext and frame!.node!.pItem!.wrkList.isEmpty() and
+           (frame!.expressionParent!=NULL or (frame!.context!=NULL and frame!.context!.node===frame!.node))){
+            origin!.position <- at; origin!.source <- frame; request!.readingDestinations.insert(origin!.symbol,origin)
+        }
+        return(origin!.symbol)
+    }
+    // Only a required positive reading equality supplies an equation. Extent,
+    // nominal and representation checks still run through the ordinary merge.
+    me WorldScalar: mergeReadings(our WorldRequest: request, me WorldScalar: left, me WorldScalar: right, our POV: edge, me bool: openHeaderOnly) <- {
+        me bool: symbolic <- left.linearSum!=NULL or right.linearSum!=NULL or
+            (left.intervalForm!=NULL and right.hasValue) or (right.intervalForm!=NULL and left.hasValue)
+        me bool: leftSource <- left.summand!=NULL or left.readingSource!=NULL
+        me bool: rightSource <- right.summand!=NULL or right.readingSource!=NULL
+        me bool: binding <- (left.parameterBindingRequired and leftSource and (right.hasValue or rightSource)) or
+            (right.parameterBindingRequired and rightSource and (left.hasValue or leftSource))
+        if(!(symbolic or binding) or (left.hasValue and right.hasValue) or edge!.cursorCarry or edge!.forceID or
+           edge!.looseSize() or edge!.looseType() or !left.equationOperand(leftSource) or !right.equationOperand(rightSource)){
+            return(merge(left,right,edge,openHeaderOnly))
+        }
+        our WorldLinearSum:: row
+        if(left.hasSize and !right.hasSize and right.hasValue and !right.extentApplied and right.number<0){right.number <+- left.size; right.extentApplied <- true}
+        if(right.hasSize and !left.hasSize and left.hasValue and !left.extentApplied and left.number<0){left.number <+- right.size; left.extentApplied <- true}
+        left.addReadingTo(row,FlexNum("1")); right.addReadingTo(row,FlexNum("-1"))
+        if(row!.excludes(FlexNum())){left.outcome <- worldRejected; left.detail <- "Value outside numeric expression"; return(left)}
+        withEach term in row!.terms{if(!term!.symbol!.readingOrigin or term!.symbol!.displacement!=NULL){return(merge(left,right,edge,openHeaderOnly))}}
+        our WorldLinearSum: retained <- left.linearSum
+        if(retained==NULL and !leftSource){retained <- right.linearSum}
+        left.linearSum <- NULL; right.linearSum <- NULL
+        left.parameterBindingRequired <- false; right.parameterBindingRequired <- false
+        me WorldScalar: result <- merge(left,right,edge,openHeaderOnly)
+        if(result.outcome!=worldReady){return(result)}
+        if(!result.hasValue){result.linearSum <- retained}
+        our WorldReadingProof:: proof; proof!.equation <- row
+        proof!.left <- left.readingProof; proof!.right <- right.readingProof
+        result.readingProof <- proof; request!.hasReadingEquations <- true
+        return(result)
+    }
+}
+
+struct WorldManager {
+    void: stageSolvedReadings(our WorldRequest: request) <- {
+        if(request!.readingSystem==NULL){return()}
+        withEach symbol in request!.readingSystem!.determined{
+            if(!request!.readingDestinations.containsKey(symbol)){continue()}
+            our WorldReadingOrigin: origin <- request!.readingDestinations.at(symbol)
+            if(request!.edits.containsKey(origin!.position!.node!.pItem)){continue()}
+            our WorldFrame: value <- projectFrame(request,origin!.source)
+            value!.inferredReading <- true; request!.readingSystem!.resolve(value!.facts)
+            if(value!.facts.hasValue and !stageOccurrence(request,origin!.position,value)){return()}
+        }
+    }
+}

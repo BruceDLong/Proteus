@@ -2237,3 +2237,32 @@ a fresh checksum for the resulting bytes. Formatting never participates in
 string comparison. The parser publishes a validated packet independently of
 the enclosing request, which can still fail on a subsequent operand.
 [Syntax, framing and Clip](../Proteus-Language-Reference.md#long-string-literals-accepted-design)
+
+## Shared readings and alternate discrete histories (D137)
+
+Within an application, an explicit unknown argument can acquire the same
+reading at its earlier and later uses. A checked reading keeps the supplied
+extent. Distinct arguments and calls have separate witnesses unless their
+references identify the same source occurrence.
+
+Required numeric equalities can constrain affine expressions over these
+witnesses. The engine uses exact rational coefficients for displacements,
+known radices and structural sums. A unique solution must also satisfy each
+witness's bounds and any whole-reading or stride requirement. For example,
+given one four-state argument, `++(%x %x)=6` determines `%x` as `*4+3`.
+The result's seven-state extent follows from structural addition.
+
+An applied arithmetic definition can supply a reading to another expression.
+Checked numeric fields can supply their computed reading while the source
+retains its qualifications. Nominal compatibility and explicit unit conversions
+continue to use the ordinary model rules.
+
+A parameter can describe an explicitly represented T-list in its caller.
+The matched arguments retain their original states and member constraints.
+In [the alternate-history model](../../Resources/alternateHistory.pr),
+each first difference references two adjacent source occurrences. A second
+difference relates adjacent first differences. With unit sample spacing,
+source readings 3 and 10 at positions 2 and 4 and the second-history listSpec
+`{T 1 | _ _ _}` determine all five source readings as `{T 1 3 6 10 15}`.
+A single source anchor leaves the initial first difference free. A different
+sample duration requires a scale supplied by the model.

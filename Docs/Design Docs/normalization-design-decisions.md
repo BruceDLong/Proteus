@@ -6073,3 +6073,49 @@ The CodeDog Websockets request listener assembles fragments and queues replies
 on the sending connection. CLIP binds it to the workstation's loopback address.
 Model selection and transitive imports resolve under the installed public model
 directory. [CLIP wire protocol](../clip-websocket.md)
+
+## D137. Infer affine readings on the original occurrences
+
+The CLIP reproductions exposed two distinct reference bugs. An explicitly
+supplied unknown missed a later constraint because only omitted slots
+registered their earlier readers. A forwarded T-list could have an existing
+correspondence result with an empty position. The parameter now supplies its
+actual argument position in that case. The temporary frame that evaluates a
+parameter's constraint describes the RHS. The ordinary correspondence frame
+still acquires and checks the target occurrence.
+
+Extend D134's coefficient map with request-local equality evidence. A result
+carries its required equations through grouping and arithmetic. At settlement
+only the accepted result and staged occurrence updates supply evidence.
+Sparse exact row elimination substitutes pivots into the rows that use them.
+The original witnesses retain the domain checks, independent of pivot order.
+A determined reading can refine a represented mutable source in the same
+publication as the returned value. Inconsistent equations reject before
+publication. A residual equation keeps its operands unresolved. Speculative
+alternatives with different binding obligations require further evidence.
+
+A computed reading can feed arithmetic when its application has a checked
+arithmetic meaning, or when a selected field exposes an anonymous computed
+number. Source names, extents and temporal support belong to their original
+occurrences. Giving every numeric nominal an implicit conversion would lose
+model constraints. Re-running an entire normalization after every deduction
+would repeat work on unrelated occurrences. Both alternatives were declined.
+
+Two earlier positive lattice tests now have unique solutions. The repeated
+four-state argument in `linear/wholeOpenEnd` has reading 3. The affine
+whole-reading case in `linear/fractionalLatticeHit` has reading 1. In both
+cases the equation and the witness domain prove the operand. Feasible
+equations with free operands continue to return partial. General nonlinear
+solving, implicit unit conversion, and cross-history clock alignment remain
+outside this increment.
+
+The language fixtures exercise the two-interior-anchor example, one free
+first difference, inconsistent anchors, and exact fractional histories. The
+compiled checks retain the original source POVs across normalization and
+check that a rejected history publishes no deductions.
+
+Eight independent two-variable calls used 16 equations and 16 row
+eliminations. Thirty-two calls used 64 of each. All 38 alternate-history
+fixture cases passed, and all ten history examples returned the expected
+outcome through the authenticated CLIP endpoint. The full suite retained
+its existing open-span alignment failure, `merge/dots/align4b`, in 1,112 tests.
