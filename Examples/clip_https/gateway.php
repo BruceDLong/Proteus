@@ -106,6 +106,8 @@ function authorize(Server $server): void {
         verifyChatGPTClient();
         session_regenerate_id(true);
         $_SESSION = ['params' => $p, 'csrf' => bin2hex(random_bytes(24)), 'expires' => time() + 600];
+        // Preserve the Origin on the form POST without disclosing the OAuth query string.
+        header('Referrer-Policy: strict-origin');
         header("Content-Security-Policy: default-src 'none'; form-action 'self' " . CALLBACK . "; base-uri 'none'; frame-ancestors 'none'");
         header('Content-Type: text/html; charset=UTF-8');
         $csrf = $_SESSION['csrf'];
@@ -198,11 +200,17 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: DENY');
 if (($_SERVER['HTTPS'] ?? '') !== 'on' || strtolower($_SERVER['HTTP_HOST'] ?? '') !== 'infomage.com') fail(403, 'Use the HTTPS endpoint');
-if (isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== 'https://infomage.com') fail(403, 'Origin is not permitted');
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$origin = $_SERVER['HTTP_ORIGIN'] ?? null;
+// Privacy settings can serialize the Origin as "null" on a same-origin form submission.
+// Fetch Metadata, the session-bound CSRF token, and the owner password must still match.
+$privateFormPost = $origin === 'null' && $path === '/clip/authorize' && $_SERVER['REQUEST_METHOD'] === 'POST'
+    && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin';
+if ($origin !== null && $origin !== 'https://infomage.com' && !$privateFormPost) fail(403, 'Origin is not permitted');
 try {
     $db = database();
     $storage = new OAuthStorage($db);
-    switch (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)) {
+    switch ($path) {
         case '/clip/mcp': proxyMcp($storage); break;
         case '/clip/authorize': authorize(makeServer($storage)); break;
         case '/clip/token': exchange($db, makeServer($storage)); break;
