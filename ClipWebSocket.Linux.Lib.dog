@@ -1,0 +1,285 @@
+requirements = [[tagOneOf, Platform, [Linux]]]
+featuresNeeded = [Websockets]
+interface = {provides=[clipWebSocket_implementation] headers=[charconv, filesystem, algorithm, set, sstream, fstream]}
+embedAboveIncludes = `
+#include <cerrno>
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+`
+
+struct ClipEvaluation {
+    me Mutex: diagnosticLock
+    me List<string>: diagnostics
+    me string: status <- "error"
+    me string: valueJSON <- "null"
+
+    void: diagnose(me string: message) <- {
+        protect(diagnosticLock){
+            if(diagnostics.isEmpty() or diagnostics.last()!=message){diagnostics.append(message)}
+        }
+    }
+    me string: json() <- {
+        me string: messages <- ""
+        withEach diagnostic in diagnostics{
+            if(messages!=""){messages <+- ","}
+            messages <+- clipJSONString(diagnostic)
+        }
+        return("{\"status\":"+clipJSONString(status)+",\"result\":"+valueJSON+",\"diagnostics\":["+messages+"]}")
+    }
+}
+
+struct GLOBAL {
+    me string: clipRequestError(me string: message) <- {
+        me ClipEvaluation: report
+        report.diagnose(message)
+        return(report.json())
+    }
+    me string: clipBuildTime() <- <%{return __DATE__ " " __TIME__;}%>
+    me string: clipBuildStatus() <- <%{
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        auto binary = fs::read_symlink("/proc/self/exe", ec);
+        if (ec) return "built_unchecked";
+        auto built = fs::last_write_time(binary, ec);
+        auto root = binary.parent_path().parent_path();
+        if (ec || !fs::is_regular_file(root / "clip.dog", ec)) return "built_unchecked";
+        std::vector<fs::path> inputs = {"clip.dog", "Proteus.Lib.dog", "ClipPacketIO.Lib.dog",
+                                       "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog"};
+        std::set<fs::path> seen;
+        while (!inputs.empty()) {
+            auto path = inputs.back(); inputs.pop_back();
+            if (!seen.insert(path).second) continue;
+            auto modified = fs::last_write_time(root / path, ec);
+            if (ec) return "built_unchecked";
+            if (modified > built) return "rebuild_needed";
+            std::ifstream input(root / path);
+            if (!input) return "built_unchecked";
+            for (std::string line; std::getline(input, line);) {
+                if (line.compare(0, 8, "#include") != 0) continue;
+                std::istringstream include(line.substr(8));
+                std::string name;
+                if (include >> name && fs::path(name).extension() == ".dog")
+                    inputs.push_back(path.parent_path() / name);
+            }
+            if (input.bad()) return "built_unchecked";
+        }
+        return "no_newer_project_sources";
+    }%>
+    me int: clipListenPort(me string: text) <- <%{
+        int port = 0;
+        auto parsed = std::from_chars(text.data(), text.data() + text.size(), port);
+        return parsed.ec == std::errc() && parsed.ptr == text.data() + text.size() &&
+               port > 0 && port <= 65535 ? port : 0;
+    }%>
+    me string: clipJSONString(me string: text) <- <%{
+        // File-backed model strings can contain arbitrary bytes. A WebSocket
+        // text frame must contain UTF-8, including when it reports an error.
+        std::string valid, out(1, '"');
+        icu::UnicodeString::fromUTF8(text).toUTF8String(valid);
+        for (unsigned char c : valid) {
+            if (c == '"' || c == '\\') out += '\\';
+            if (c < 32) {
+                static const char hex[] = "0123456789abcdef";
+                out += "\\u00"; out += hex[c >> 4]; out += hex[c & 15];
+            } else out += static_cast<char>(c);
+        }
+        return out + '"';
+    }%>
+    me bool: clipPublicModel(me string: asset) <- <%{
+        namespace fs = std::filesystem;
+        if (asset.find('\0') != std::string::npos) return false;
+        std::error_code ec;
+        auto root = fs::canonical(fs::path(getAssetsDir()) / "public", ec);
+        if (ec) return false;
+        auto path = fs::canonical(fs::path(getAssetsDir()) / asset, ec);
+        if (ec || path.extension() != ".pr" || !fs::is_regular_file(path, ec)) return false;
+        auto rel = path.lexically_relative(root);
+        return !rel.empty() && *rel.begin() != "..";
+    }%>
+    me string: clipPublicModelsReply() <- <%{
+        namespace fs = std::filesystem;
+        auto root = fs::path(getAssetsDir()) / "public";
+        std::vector<std::string> ids;
+        std::error_code ec;
+        if (!fs::exists(root, ec) && !ec) return "{\"models\":[]}";
+        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            auto id = it->path().lexically_relative(root).generic_string();
+            if (it->path().extension() == ".pr" && clipPublicModel("public/" + id)) ids.push_back(id);
+        }
+        if (ec) return clipRequestError("Cannot list public models: " + ec.message());
+        std::sort(ids.begin(), ids.end());
+        std::string out = "[";
+        for (const auto &id : ids) {
+            if (out.size() > 1) out += ',';
+            out += clipJSONString(id);
+        }
+        return "{\"models\":" + out + "]}";
+    }%>
+
+    // The listener has no engine worker threads. Fork before starting an Agent
+    // so a native error, timeout, or retained parse graph ends with this call.
+    me string: clipIsolatedEvaluation(me string: source, me string: modelName) <- <%{
+        constexpr size_t maxReply = 1024 * 1024;
+        int fds[2];
+        if (pipe(fds)) return clipRequestError("Could not open evaluation pipe");
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(fds[0]);
+            signal(SIGINT, SIG_DFL);
+            signal(SIGALRM, SIG_DFL);
+            alarm(20);
+            struct rlimit core{0, 0};
+            setrlimit(RLIMIT_CORE, &core);
+            struct rlimit memory{};
+            if (getrlimit(RLIMIT_AS, &memory) == 0) {
+                memory.rlim_cur = std::min<rlim_t>(memory.rlim_cur, 1536ULL << 20);
+                setrlimit(RLIMIT_AS, &memory);
+            }
+            try {
+                std::string reply;
+                try { reply = clipEvaluateRequest(source, modelName); }
+                catch (const std::exception &error) { reply = clipRequestError(error.what()); }
+                if (reply.size() > maxReply) reply = clipRequestError("Result exceeds the 1 MiB reply limit");
+                size_t offset = 0;
+                while (offset < reply.size()) {
+                    ssize_t count = write(fds[1], reply.data() + offset, reply.size() - offset);
+                    if (count < 0 && errno == EINTR) continue;
+                    if (count <= 0) _exit(1);
+                    offset += count;
+                }
+                _exit(0);
+            } catch (...) { _exit(1); }
+        }
+        close(fds[1]);
+        if (pid < 0) { close(fds[0]); return clipRequestError("Could not start evaluation"); }
+        std::string reply;
+        char buf[8192];
+        for (;;) {
+            ssize_t count = read(fds[0], buf, sizeof(buf));
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            reply.append(buf, count);
+        }
+        close(fds[0]);
+        int status = 0;
+        pid_t finished;
+        do { finished = waitpid(pid, &status, 0); } while (finished < 0 && errno == EINTR);
+        if (finished == pid && WIFSIGNALED(status)) {
+            if (WTERMSIG(status) == SIGALRM) return clipRequestError("Evaluation exceeded 20 seconds");
+            return clipRequestError("CLIP evaluation terminated by signal " + std::to_string(WTERMSIG(status)));
+        }
+        if (finished != pid || !WIFEXITED(status) || WEXITSTATUS(status) || reply.empty())
+            return clipRequestError("CLIP evaluation failed");
+        return reply;
+    }%>
+}
+
+struct ClipEvaluationCore: inherits=ClipCore {
+    me ClipEvaluation: evaluation
+    our InfonConnector: makeInfonConnector(me string: specString, me int: loadNumber) <- {
+        our InfonStreamSpec:: spec
+        spec.setSpec(specString)
+        if(spec.protocolTag!="file" or spec.connectArgs!="" or !clipPublicModel(spec.contentArgs)){
+            evaluation.diagnose("Unavailable public model: "+specString); return(NULL)
+        }
+        our AssetFileConnector:: connector
+        connector.init(spec)
+        if(connector.statusCode!=0){evaluation.diagnose(connector.statusMesg); return(NULL)}
+        return(connector)
+    }
+    void: handleSystemError(me uint64: originID, me string: message) <- {evaluation.diagnose(message)}
+    void: handleSyntaxError(me uint64: originID, me string: message) <- {evaluation.diagnose(message)}
+    void: handleProteusError(me uint64: originID, me string: message) <- {evaluation.diagnose(message)}
+
+    me bool: loadEvaluationModel(our infonView: target, me string: name) <- {
+        our InfonStream: stream <- connectionMgr.startNewConnection(target,"file:///public/"+name)
+        if(stream==NULL){evaluation.diagnose("Could not open "+name); return(false)}
+        connectionMgr.waitForAllStreams()
+        if(stream.parser!.doesParseHaveError()){
+            evaluation.diagnose(stream.parser!.formattedError()); return(false)
+        }
+        if(stream.normerThread.handle!.failed()){
+            evaluation.diagnose(name+": "+stream.normerThread.handle!.error()); return(false)
+        }
+        return(true)
+    }
+
+    void: evaluateSource(me string: source, me string: modelName) <- {
+        initClip()
+        setStreamingMode(false)
+        evaluation.status <- "model_error"
+        if((modelName=="KernelKB.pr" or modelName=="PublicKB.pr") and !loadEvaluationModel(agent!.kernel,"KernelKB.pr")){return()}
+        if(modelName!="" and modelName!="KernelKB.pr" and !loadEvaluationModel(agent!.world,modelName)){return()}
+
+        me strBuf: input
+        input.initForString(source,"source")
+        me ProteusParser: parser
+        our infonView: item <- parse(parser,input)
+        evaluation.status <- "syntax_error"
+        if(item==NULL){return()}
+        me int64: end <- parser.parsedEnd
+        end <+- input.scrapeWSC(end)
+        if(input.getItrAt(end)!=NULL){parser.setError("Unexpected input after the infon",end); return()}
+        our POV:: target{28}; target!.pItem <- item
+        our WorldRequest: request <- agent!.normalize(target)
+        connectionMgr.waitForAllStreams()
+        me WorldStatus: state <- request!.status()
+        switch(state.outcome){
+            case worldReady:{evaluation.status <- "ready"}
+            case worldComplete:{evaluation.status <- "complete"}
+            case worldPartial:{evaluation.status <- "partial"}
+            case worldWaiting:{evaluation.status <- "waiting"}
+            case worldRejected:{evaluation.status <- "rejected"}
+            case worldUnsupported:{evaluation.status <- "unsupported"}
+            case worldCancelled:{evaluation.status <- "cancelled"}
+            case worldError:{evaluation.status <- "error"}
+        }
+        if(state.detail!=""){evaluation.diagnose(state.detail)}
+        if(!request!.failed() and state.outcome!=worldCancelled){
+            evaluation.valueJSON <- clipJSONString(toString(request!.result()!.pItem,ipmPacketSummary))
+        }
+    }
+
+}
+
+struct ClipSocketProtocol: inherits=webSocketProtocol {
+    me string: onRead(me string: message) <- {
+        if(message==":info"){
+            return("{\"engine\":\"CodeDog WorldManager\",\"engine_version\":"+
+                clipJSONString(CORE.engineVersion())+",\"clip_version\":"+clipJSONString(clipVersion())+
+                ",\"build_status\":"+clipJSONString(clipBuildStatus())+",\"compiled\":"+clipJSONString(clipBuildTime())+"}")
+        }
+        if(message==":models"){return(clipPublicModelsReply())}
+        me string: modelName
+        if(CORE.startsWith(message,":model ")){
+            me int: newline <- findString(message,"\n")
+            if(newline<=7){return(clipRequestError("Expected :model <public file ID> followed by a newline and source"))}
+            modelName <- message.subStr(7,newline-7)
+            trimWS(modelName)
+            if(modelName=="" or !clipPublicModel("public/"+modelName)){return(clipRequestError("Unknown public model"))}
+            message <- message.subStr(newline+1,message.size()-newline-1)
+        }
+        return(clipIsolatedEvaluation(message,modelName))
+    }
+}
+
+struct GLOBAL {
+    me string: clipEvaluateRequest(me string: source, me string: modelName) <- {
+        me ClipEvaluationCore: worker
+        worker.evaluateSource(source,modelName)
+        worker.shutdown()
+        return(worker.evaluation.json())
+    }
+    void: serveClipWebSocket(me string: portSpec) <- {
+        me int: port <- clipListenPort(portSpec)
+        if(port==0){clipDiagnostic("WebSocket port must be an integer from 1 through 65535"); exit(2)}
+        me ClipSocketProtocol: handler
+        me webServer: server
+        server.port <- port
+        server.IP_address <- "127.0.0.1"
+        if(!server.serveRequests(handler)){clipDiagnostic("WebSocket server failed on 127.0.0.1:"+portSpec); exit(1)}
+    }
+}

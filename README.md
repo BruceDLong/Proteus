@@ -78,6 +78,7 @@ are looked up in `../Tests` first; explicit file paths are used as supplied.
 | `Tests/` | Default and additional `.tst` language fixtures |
 | `BuildProteusGraph.dog` | Shared-library and exported-interface build |
 | `clip.dog` | Command-line interface source |
+| [CLIP WebSocket mode](Docs/clip-websocket.md) | Local request/reply interface for Proteus evaluation, diagnostics, runtime build information and public models |
 | `Resources/` | Tracked model/test assets and optional public-world link |
 | `Docs/` | Build guides, current design references and historical reports |
 | `Examples/`, `theory/` | Older examples and research material; check against current syntax and semantics |

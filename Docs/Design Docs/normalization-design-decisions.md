@@ -6059,3 +6059,17 @@ reuses the first identity in every operand. Concatenated frames are disjoint.
 The app folds the operand list from left to right using the Explorer's backward
 edge reconstruction. It reads the completed parent's origin edge and verifies
 the rotation on every frame slot before displaying the numeric signature.
+
+### CLIP WebSocket evaluation
+
+CLIP accepts one complete Proteus source document per text message. It drains
+finite imports, then reads the outcome and value from the same WorldRequest.
+Each evaluation runs in a fresh process. This keeps definitions and diagnostics
+local to the request and lets the listener accept the next request after an
+engine failure. The interactive prompt consumes individual lines and the
+stream interface does not expose the root request's outcome.
+
+The CodeDog Websockets request listener assembles fragments and queues replies
+on the sending connection. CLIP binds it to the workstation's loopback address.
+Model selection and transitive imports resolve under the installed public model
+directory. [CLIP wire protocol](../clip-websocket.md)

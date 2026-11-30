@@ -1,0 +1,156 @@
+"""Run against the built CLIP binary using the Python websockets client."""
+import asyncio
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import unittest
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from websockets.legacy.client import connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLIP = ROOT / "LocalBuild" / "clip"
+
+
+@asynccontextmanager
+async def serve(binary, work):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    url = f"ws://127.0.0.1:{port}/"
+    with (work / "server.log").open("w") as log:
+        proc = subprocess.Popen([binary, "--mode", "websocket", "--port", str(port)],
+                                cwd=work, stdout=log, stderr=log)
+        try:
+            for _ in range(100):
+                try:
+                    ws = await connect(url, open_timeout=1)
+                    break
+                except OSError:
+                    if proc.poll() is not None:
+                        raise AssertionError((work / "server.log").read_text())
+                    await asyncio.sleep(0.025)
+            else:
+                raise AssertionError("CLIP did not begin accepting connections")
+            try:
+                yield ws, url, port
+            finally:
+                await ws.close()
+                proc.send_signal(signal.SIGINT)
+                if proc.wait(timeout=4) != 0:
+                    raise AssertionError((work / "server.log").read_text())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+async def receive(ws):
+    return json.loads(await asyncio.wait_for(ws.recv(), 5))
+
+
+class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
+    async def test_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            public = work / "assets" / "public"
+            public.mkdir(parents=True)
+            async with serve(CLIP, work) as (first, url, port):
+                async with connect(url, subprotocols=["codedog-request"]) as second:
+                    async def request(message):
+                        await first.send(message)
+                        return await receive(first)
+
+                    info = await request(":info")
+                    self.assertEqual(info["build_status"], "no_newer_project_sources")
+                    self.assertTrue(info["compiled"])
+                    version = re.search(r'^Version\s*=\s*"([^"]+)"',
+                                        (ROOT / "Proteus.Lib.dog").read_text(), re.MULTILINE)[1]
+                    self.assertEqual(info["engine_version"], version)
+                    self.assertTrue(info["clip_version"])
+                    self.assertEqual(await request(":models"), {"models": []})
+
+                    # Fragmented, larger than the transport receive buffer, then pipelined.
+                    await first.send([" " * 10000 + "++(\n", "*4+2 *3+1)"])
+                    await first.send("_ = 8")
+                    await second.send("_ = 9")
+                    for ws, value in [(first, "*6+3"), (first, "8"), (second, "9")]:
+                        self.assertEqual(await receive(ws), {"status": "complete", "result": value,
+                                                              "diagnostics": []})
+                    err = await request("1\n2")
+                    self.assertEqual(err["status"], "syntax_error")
+                    self.assertIsNone(err["result"])
+                    self.assertIn("source:2:1", " ".join(err["diagnostics"]))
+                    rejected = await request("(.mod 12 0)")
+                    self.assertEqual(rejected["status"], "rejected")
+                    self.assertTrue(rejected["diagnostics"])
+                    self.assertEqual((await request("(.positive-multiple _ 12)"))["status"], "partial")
+
+                    (public / "sample.pr").write_text("{ 42 }")
+                    (public / "bad.pr").write_text("{")
+                    (work / "private.pr").write_text("999")
+                    (public / "outside.pr").symlink_to(work / "private.pr")
+                    self.assertEqual((await request(":models"))["models"], ["bad.pr", "sample.pr"])
+                    self.assertEqual((await request(":model sample.pr\n%W@[1]"))["result"], "42")
+                    self.assertNotEqual((await request("%W@[1]"))["result"], "42")
+                    broken = await request(":model bad.pr\n1")
+                    self.assertEqual(broken["status"], "model_error")
+                    self.assertTrue(broken["diagnostics"])
+                    self.assertEqual((await request(":model outside.pr\n1"))["status"], "error")
+                    duplicate = await asyncio.create_subprocess_exec(
+                        CLIP, "-m", "websocket", "-P", str(port), cwd=work,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    try:
+                        self.assertNotEqual(await asyncio.wait_for(duplicate.wait(), 3), 0)
+                    finally:
+                        if duplicate.returncode is None:
+                            duplicate.kill()
+                            await duplicate.wait()
+
+                    with self.assertRaises(InvalidHandshake):
+                        async with connect(url, origin="https://example.org"):
+                            pass
+                    await second.send(b"binary")
+                    with self.assertRaises(ConnectionClosed):
+                        await asyncio.wait_for(second.recv(), 2)
+                    async with connect(url) as oversized:
+                        await oversized.send(" " * (128 * 1024 + 1))
+                        with self.assertRaises(ConnectionClosed):
+                            await asyncio.wait_for(oversized.recv(), 2)
+                    self.assertEqual((await request("_ = 7"))["result"], "7")
+
+    async def test_build_status_for_relocated_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "LocalBuild"
+            build.mkdir()
+            binary = build / "clip"
+            shutil.copy2(CLIP, binary)
+            (build / "ws-deps").symlink_to(CLIP.parent / "ws-deps", target_is_directory=True)
+            async with serve(binary, build) as (ws, _, _):
+                await ws.send(":info")
+                self.assertEqual((await receive(ws))["build_status"], "built_unchecked")
+                # Reproduce a checkout modified after compilation without touching the real one.
+                for name in ("clip.dog", "Proteus.Lib.dog", "ClipPacketIO.Lib.dog",
+                             "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog"):
+                    path = root / name
+                    path.write_text("#include Changed.dog\n" if name == "clip.dog" else "")
+                    os.utime(path, (1, 1))
+                changed = root / "Changed.dog"
+                changed.touch()
+                newer = binary.stat().st_mtime + 10
+                os.utime(changed, (newer, newer))
+                await ws.send(":info")
+                self.assertEqual((await receive(ws))["build_status"], "rebuild_needed")
+
+
+if __name__ == "__main__":
+    unittest.main()
