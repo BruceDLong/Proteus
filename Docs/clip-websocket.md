@@ -63,10 +63,45 @@ The listener serves one evaluation at a time. The request limit is 128 KiB,
 the evaluation deadline is 20 seconds, and the serialized evaluation reply
 limit is 1 MiB. Oversized frames and binary messages close that connection.
 CLIP accepts native clients without an Origin header and browser clients
-with the listener's exact HTTP origin. This mode provides a local WebSocket
-endpoint for client software. A hosted ChatGPT connector would require a
-separate bridge.
+with the listener's exact HTTP origin.
 
 Run `python3 Tests/clip_websocket.py` from the repository root to exercise
 the built listener. The test uses the Python `websockets` client and temporary
 model files.
+
+## Connect an MCP client over HTTP
+
+The [Python adapter](../Examples/clip_websocket_mcp.py) serves Streamable HTTP
+at `http://127.0.0.1:7682/mcp`. It forwards tool calls to the running CLIP
+WebSocket on port 7681. From the checkout, install the dependencies once
+and run the adapter.
+
+```sh
+python3 -m venv LocalBuild/clip-mcp-venv
+LocalBuild/clip-mcp-venv/bin/python -m pip install 'mcp>=1.30,<2' 'websockets>=15,<16'
+LocalBuild/clip-mcp-venv/bin/python Examples/clip_websocket_mcp.py
+```
+
+The tools are `evaluate_proteus(source, model=None)`, `engine_info()`, and
+`list_models()`. Here is a local HTTP request to evaluate one infon.
+
+```sh
+curl --noproxy '*' -sS http://127.0.0.1:7682/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate_proteus","arguments":{"source":"_ = 7"}}}'
+```
+
+The evaluation is in `result.structuredContent`, including the status, value
+and diagnostics. Each call can select a different installed model.
+
+For private access from hosted ChatGPT, configure the workstation's OpenAI
+tunnel client with `--mcp-server-url http://127.0.0.1:7682/mcp`. Associate
+the tunnel with the intended ChatGPT workspace and keep the tunnel client
+running. In ChatGPT Plugins, choose **+ → Add custom MCP server → Tunnel**
+and select that tunnel. Install the resulting plugin, then select it with
+`@` in a new chat. [Secure MCP Tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+For direct HTTPS access, the plugin's Server URL must be a publicly reachable
+HTTPS MCP endpoint. An authenticated HTTPS gateway can forward calls to the
+local HTTP adapter. [Connect a plugin to ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt)
