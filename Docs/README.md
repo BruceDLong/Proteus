@@ -32,6 +32,14 @@ Use the [syntax cheat sheet](Proteus-Cheat-Sheet.md) for compact forms or the
 cheat-sheet formats aligned when the reference changes. The examples record
 source and fixture expectations at `2436d02f`; focused engine reruns remain A09.
 
+## Singlet theory
+
+[Shared addition, concatenated repetition, and residual views](<Design Docs/shared-addition-residual-bridge.md>)
+records the connection between the two addition methods, the exact inverse under
+an ordered equal-repetition template, and the distinction between the two residual
+supports. The note includes a proof, worked examples, and a reproducible reference-model
+check. It records theory findings without changing the engine contract.
+
 ## Build and verify
 
 Use CodeDog commit `e0dae8e` or later. From the repository root:

@@ -24,6 +24,15 @@ reconciliation with those later decisions.
   between semantic identity, references, copying and physical storage sharing.
   Their source inventories describe the previous engine.
 
+## Singlet theory investigations
+
+- [Shared addition, concatenated repetition, and residual views](shared-addition-residual-bridge.md):
+  the exact inverse for an ordered equal-repetition template, the same-identity
+  connection to concatenation at zero remainder, and the correspondence between
+  shared and multiplicative residual views. Includes worked examples, proof,
+  source snapshot, and verification of 10,096 cases in the finite cyclic model.
+  This research note does not change the accepted engine contract.
+
 ## Historical evidence
 
 [Historical](Historical/README.md) holds four earlier design documents from
