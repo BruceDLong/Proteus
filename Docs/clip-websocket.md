@@ -102,6 +102,33 @@ running. In ChatGPT Plugins, choose **+ → Add custom MCP server → Tunnel**
 and select that tunnel. Install the resulting plugin, then select it with
 `@` in a new chat. [Secure MCP Tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
-For direct HTTPS access, the plugin's Server URL must be a publicly reachable
-HTTPS MCP endpoint. An authenticated HTTPS gateway can forward calls to the
-local HTTP adapter. [Connect a plugin to ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+### Use the direct HTTPS endpoint on Infomage
+
+In [ChatGPT Plugins](https://chatgpt.com/plugins), select **+ → Add custom
+MCP server**. Use **Proteus CLIP** as the name and
+`https://infomage.com/clip/mcp` as the Server URL. Select **OAuth** and
+**Client ID Metadata Document** (CIMD) if prompted for a registration method.
+Leave the client ID and secret fields empty. Create the plugin, then connect
+or install it for your account. On the Infomage consent page, enter the
+connection password from `~/.config/proteus-clip/connection-password` on the
+workstation. Select the installed plugin with `@` in a chat and ask it to
+evaluate `++(&{*4+2 *3+1} *2+1)`. The expected result is `*7+4`.
+[ChatGPT connection guide](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+
+The [gateway](../Examples/clip_https/gateway.php) terminates OAuth on Infomage
+and accepts bearer tokens issued specifically for this CLIP endpoint. It
+forwards MCP through an SSH Unix socket private to the hosting account. The
+workstation initiates that connection and evaluates the source. Both local
+listeners bind to loopback. Check the workstation services with:
+
+```sh
+systemctl --user status proteus-clip-websocket proteus-clip-http proteus-clip-infomage
+```
+
+The services start at login. While the workstation is offline, authenticated
+MCP requests receive a 503. The public front controller lives in the site's
+`clip/` directory. The PHP gateway, Composer dependencies, connection password
+verifier, and OAuth SQLite database live outside the web root in the hosting
+account's private `~/.proteus-clip/` directory. The command
+`php check-pkce.php` in the gateway source directory tests code exchange
+against an in-memory database after `composer install`.
