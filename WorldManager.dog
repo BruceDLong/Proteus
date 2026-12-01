@@ -11,6 +11,7 @@ struct WorldModelLock: wraps=Nested_Lock_Mutex {}
 #include WorldReadingInference.dog
 #include WorldTemporalProduction.dog
 #include WorldTemporalViews.dog
+#include WorldFieldHistory.dog
 #include WorldGeneratedOccurrences.dog
 #include WorldPrivateMembers.dog
 #include WorldProductionFrontier.dog
@@ -1336,6 +1337,7 @@ struct WorldPOVGraph {
 
     our POV: boundaryOf(our WorldRequest: request, our WorldPosition: source, me bool: end) <- {
         if(source!.temporalSupport!=NULL){source <- source!.temporalSupport!.extent}
+        if(source!.node!.fieldHistory!=NULL){source <- source!.node!.fieldHistory!.subject}
         if(source!.node!.pItem!.isNull()){return(source!.node)}
         our POV: anchor <- source!.owner
         our BoundaryReference: reference
@@ -1530,7 +1532,11 @@ struct WorldPOVGraph {
         // quotes a model instead; parameter headers supply their own template.
         our infonView: body <- item!.funcArgs
         me bool: constructed <- !body!.templateReference and !item!.definedWord!.hasParameterList and body!.type!=NULL
-        me bool: exported <- exportIndividual and (constructed or body!.viewMode==vmCursor) and !item!.definedWord!.hasParameterList
+        // An explicit T-view of a linked field denotes that occurrence even
+        // when the unselected literal on its own would bind a template.
+        me bool: explicitOccurrence <- body!.viewMode==vmCursor or (body!.partRef!=NULL and
+            body!.partRef!.pathMode==asTSpanField and fieldSelector(body)!=NULL)
+        me bool: exported <- exportIndividual and (constructed or explicitOccurrence) and !item!.definedWord!.hasParameterList
         our WordScope: scope <- item!.lexicalScope
         if(exported){scope <- NULL}
         our POV: owner
@@ -1591,7 +1597,6 @@ struct WorldPOVGraph {
         }
         // Literal and parameterized definition bodies describe templates.
         // Applications construct an occurrence; cursors select an existing one.
-        me bool: explicitOccurrence <- body!.viewMode==vmCursor
         if(definition!.hasParameterList or (!body!.templateReference and !explicitOccurrence and !constructed)){
             binding!.kind <- 1; binding!.modelValue <- body
         }
@@ -2075,6 +2080,17 @@ struct WorldPOVGraph {
         if(item!.value==NULL or item!.infSize==NULL){
             facts.outcome <- worldError; facts.detail <- "Missing scalar state"; return(facts)
         }
+        if(node!.fieldHistory!=NULL and (node!.pItem===node!.fieldHistory!.header or context!=NULL and context!.node===node)){
+            our WorldFieldHistory: proof <- node!.fieldHistory
+            if(proof!.subject!.node!.pItem!.value!.listSpec!==proof!.sourceSpec){
+                facts.outcome <- worldPartial; facts.detail <- "The subject state listSpec has changed"; return(facts)
+            }
+            me WorldScalar: subject <- temporalHeader(request,proof!.subject)
+            if(subject.outcome!=worldReady){return(subject)}
+            facts.overlay <- LST; facts.order <- uOrdered; facts.timelike <- true
+            facts.fieldHistory <- proof; facts.hasValue <- true; facts.hasSize <- subject.hasSize; facts.size <- subject.size
+            facts.openTail <- subject.openTail; facts.explicitSize <- subject.explicitSize; return(facts)
+        }
         if(item!.templateModel!=NULL){facts.templateModel <- item!.templateModel; facts.templateDefinition <- item!.templateDefinition; return(facts)}
         if(item!.itmMode==mWordDefn and item!.definedWord!=NULL and item!.funcArgs!=NULL){
             // A declaration contributes a meaning; evaluating its body is a
@@ -2292,6 +2308,12 @@ struct WorldPOVGraph {
     me bool: samePosition(our WorldPosition: left, our WorldPosition: right) <- {
         while(left!=NULL and right!=NULL){
             if(left===right){return(true)}
+            if(left!.node!.fieldHistory!=NULL or right!.node!.fieldHistory!=NULL){
+                if(left!.node!.fieldHistory==NULL or right!.node!.fieldHistory==NULL){return(false)}
+                return(left!.node!.fieldHistory!.declaration===right!.node!.fieldHistory!.declaration and
+                    compareNominal(left!.node!.fieldHistory!.role,right!.node!.fieldHistory!.role)==worldReady and
+                    samePosition(left!.node!.fieldHistory!.subject,right!.node!.fieldHistory!.subject))
+            }
             if((left!.unitWindow!=NULL or right!.unitWindow!=NULL) and !left!.sparseMember and !right!.sparseMember){
                 if(left!.unitWindow==NULL or right!.unitWindow==NULL){return(false)}
                 our WorldUnitWindow: a <- left!.unitWindow; our WorldUnitWindow: b <- right!.unitWindow
@@ -2320,6 +2342,9 @@ struct WorldPOVGraph {
     // established their facts; mutable omitted slots are not identity facts.
     me bool: sameProofPosition(our WorldPosition: left, our WorldPosition: right) <- {
         if(!samePosition(left,right)){return(false)}
+        if(left!=NULL and right!=NULL and left!.node!.fieldHistory!=NULL and right!.node!.fieldHistory!=NULL){
+            return(sameProofPosition(left!.node!.fieldHistory!.subject,right!.node!.fieldHistory!.subject))
+        }
         if(left!=NULL and right!=NULL and left!.unitWindow!=NULL and right!.unitWindow!=NULL){
             return(sameProofPosition(left!.unitWindow!.source,right!.unitWindow!.source))
         }
@@ -2478,7 +2503,12 @@ struct WorldPOVGraph {
                 }
             }
             our POV: node <- level!.position!.node
-            if(node!.pItem!.viewMode==vmCursor or node!.pItem!.partRef!=NULL or !node!.pItem!.parts.isEmpty() or node!.pItem!.value!.isJoin()){
+            if(node!.fieldHistory!=NULL){
+                level!.fieldView <- fieldViewPosition(node!.fieldHistory,level!.position!.writable)
+                level!.position <- node!.fieldHistory!.subject
+                node <- level!.position!.node
+            }
+            if(node!.pItem!.viewMode==vmCursor or node!.pItem!.partRef!=NULL or !node!.pItem!.parts.isEmpty() or node!.pItem!.value!.isJoin() or fieldSelector(node!.pItem)!=NULL){
                 level!.contextualLayout <- true
                 walk!.requestedLayout <- level!.position
                 walk!.outcome <- worldPartial; walk!.detail <- "List layout needs the selected path occurrence"; return(false)
@@ -2584,6 +2614,14 @@ struct WorldPOVGraph {
                 node!.pItem!.argPos==apNoArgs and level!.position!.input==NULL and
                 (header.nominal==NULL or header.nominal!.defToUse==NULL)
             level!.entered <- true; level!.next <- node!.pItem!.value!.items.head
+            // The final represented record already has a physical endpoint.
+            // Earlier embedded spans do not change the identity of this tail.
+            if(level!.fieldView!=NULL and !walk!.reverse and level!.after==NULL and walk!.stopIndex>0 and
+               header.hasSize and !header.openTail and !header.explicitSize and level!.firstPosition+header.size==walk!.stopIndex and
+               header.size>0 and node!.pItem!.value!.items.tail!=NULL and !node!.pItem!.value!.items.tail!.isSubItm and
+               pureRecordProjectionRoot(node!.pItem)){
+                level!.next <- node!.pItem!.value!.items.tail; walk!.position <- walk!.stopIndex-1
+            }
             if(walk!.reverse){level!.next <- node!.pItem!.value!.items.tail}
             if(level!.after!=NULL){
                 level!.next <- level!.after!.next
@@ -2636,6 +2674,11 @@ struct WorldPOVGraph {
                 if(member!.unitMemberIdentity!=NULL and level!.position!.unitMembers.containsKey(member!.unitMemberIdentity)){
                     result <- level!.position!.unitMembers.at(member!.unitMemberIdentity)
                 }
+                if(member!.discreteTemporalState!=NULL and member!.discreteTemporalState!.history!=NULL and
+                   member!.discreteTemporalState!.history!.node!.fieldHistory!=NULL){
+                    result <- supportedState(member!.discreteTemporalState)
+                    result!.writable <- result!.writable and level!.position!.writable
+                }
                 result!.embedded <- result!.embedded or level!.concatenated
                 if(result!.embedded and walk!.stopIndex>0 and member!.pItem!.partRef==NULL and member!.pItem!.parts.isEmpty()){
                     me WorldScalar: header <- read(request, member, member!.pParent, false, false, false, result)
@@ -2659,17 +2702,29 @@ struct WorldPOVGraph {
                 if(result!.embedded and walk!.activeLayouts.contains(member!.pItem)){
                     walk!.outcome <- worldUnsupported; walk!.detail <- "Cyclic list layout"; return(NULL)
                 }
-                if(member===walk!.stopAt or (walk!.shallow and result!.embedded)){return(result)}
+                if(member===walk!.stopAt or (walk!.shallow and result!.embedded and level!.fieldView==NULL)){return(result)}
                 if(result!.embedded){
-                    walk!.push(result)
+                    walk!.push(result); walk!.levels.last()!.fieldView <- level!.fieldView
                 }else{
                     if(walk!.checkExtents and level!.hasLimit and walk!.position>=level!.limit){
                         walk!.outcome <- worldPartial; walk!.detail <- "Correspondence exceeds a known source endpoint"; return(NULL)
+                    }
+                    if(level!.fieldView!=NULL){request!.fieldHistoryStatesWalked <+- 1}
+                    if(level!.fieldView!=NULL and (walk!.stopIndex<=0 or walk!.position+1>=walk!.stopIndex)){
+                        result <- fieldMember(request,walk,level!.fieldView,result)
+                        if(result==NULL){
+                            if(walk!.outcome==worldWaiting){level!.next <- member}
+                            return(NULL)
+                        }
                     }
                     walk!.position <+- 1; return(result)
                 }
             }else if(!level!.tailRead and node!.pItem!.value!.tailUnfinished){
                 level!.tailRead <- true
+                if(level!.fieldView!=NULL and walk!.stopIndex>walk!.position){
+                    our WorldPosition: sparse <- sparseFieldMember(request,walk,level)
+                    if(sparse!=NULL){return(sparse)}
+                }
                 walk!.lastMember <- NULL
                 our WorldPosition: result <- representedPosition(node, level!.position)
                 result!.tail <- true; return(result)
@@ -3260,6 +3315,7 @@ struct WorldPOVGraph {
         if(left.order==uUnknown or right.order==uUnordered){left.order <- right.order}
         if(!edge!.looseSize() and !left.hasSize and right.hasSize){left.hasSize <- true; left.size <- right.size}
         if(!left.hasValue and right.hasValue){
+            if(edge!.trueByDefinition){left.fieldHistory <- right.fieldHistory}
             left.hasValue <- true; left.sequence <- right.sequence; left.openTail <- right.openTail
             left.listSpecApplied <- right.listSpecApplied
             left.explicitSize <- left.explicitSize or right.explicitSize or (!left.hasSize and left.order!=uUnordered)
@@ -3877,7 +3933,7 @@ struct WorldPOVGraph {
     }
 
     me bool: satisfied(our POV: target, me bool: requireSize) <- {
-        return(target!.pParent==NULL and target!.viewMap.sourcePov==NULL and target!.referenceAlias.sourcePov==NULL and
+        return(target!.fieldHistory==NULL and target!.pParent==NULL and target!.viewMap.sourcePov==NULL and target!.referenceAlias.sourcePov==NULL and
            target!.pItem!.streamState!=parseStarted and target!.pItem!.streamState!=parseListReady and
            target!.pItem!.isNormed and target!.pItem!.worldScalarCompletionOwner===target!.pItem and
            (!requireSize or target!.pItem!.infSize!.evalMode==emLiteral))
@@ -4035,6 +4091,9 @@ struct WorldPOVGraph {
                 }
             }
             me WorldScalar: facts <- job.frame!.facts
+            if(facts.fieldHistory!=NULL and facts.fieldHistory!.subject!.node!.pItem===job.target!.pItem){
+                request!.outcome <- worldUnsupported; request!.detail <- "A field view needs its distinct source subject"; return()
+            }
             if(facts.declaration!=NULL and job.target!.pItem!==job.frame!.node!.pItem){
                 request!.outcome <- worldUnsupported; request!.detail <- "Declaration cannot be copied as a value"; return()
             }
@@ -4067,7 +4126,7 @@ struct WorldPOVGraph {
             }else if(facts.overlay==LST and facts.hasValue){
                 our infonState: body <- job.target!.pItem!.value
                 me bool: existing <- !job.target!.pItem!.worldBorrowedMembers and
-                    !(request!.replaceTarget and job.target===request!.target) and body!.overlayType==LST and body!.evalMode==emLiteral and
+                    job.frame!.fieldProjection==NULL and !(request!.replaceTarget and job.target===request!.target) and body!.overlayType==LST and body!.evalMode==emLiteral and
                     !(job.frame!.path!=NULL and job.frame!.path!.returned)
                 if(!existing and !facts.representable){
                     request!.outcome <- worldPartial; request!.detail <- "List result still has unresolved member work"; return()
@@ -4484,6 +4543,7 @@ struct WorldPOVGraph {
                 item!.funcArgs <- frame!.insertedFrame!.node!.pItem!.funcArgs
             }
         }
+        job.target!.fieldHistory <- facts.fieldHistory
         if(frame!.inputEdge!=NULL){item!.funcArgs <- NULL; item!.hasInnrOutr <- false}
         if(frame!.argumentEdge!=NULL){item!.funcArgs <- NULL; item!.argPos <- apNoArgs}
         if(frame!.path!=NULL){
@@ -7474,7 +7534,7 @@ struct WorldManager {
     // Paths describe consumers of selection, never a separate search engine.
     our WorldFrame: pathSelection(our WorldRequest: request, our WorldPosition: source,
                                  our PartPath: part, our WorldFrame: index) <- {
-        if(part!.pathMode==idxField and part!.spec==NULL and index!=NULL and index!.facts.hasValue and
+        if(source!.node!.fieldHistory==NULL and part!.pathMode==idxField and part!.spec==NULL and index!=NULL and index!.facts.hasValue and
            index!.facts.number>=1 and index!.facts.number.getDenominator()==1 and index!.facts.number<=9223372036854775807 and
            !productionInRepresentedPrefix(source,index!.facts.number.getNumerator().convertToIntVal())){
             our WorldFrame: generated <- productionOperation(request,source,index!.facts.number.getNumerator().convertToIntVal(),true)
@@ -7528,6 +7588,14 @@ struct WorldManager {
             selection!.domain <- source; selection!.walk!.push(source)
             if(part!.pathMode==idxField){selection!.index <- index!.facts.number}
             else if(primitive=="first"){selection!.index <+- 1}
+            else if(source!.node!.fieldHistory!=NULL){
+                me WorldScalar: header <- graph.read(request,source!.node,source!.node!.pParent,false,false,false,source)
+                if(!header.hasSize and header.openTail){
+                    operation!.facts.outcome <- worldPartial; operation!.facts.detail <- "The field history has an open endpoint"
+                    operation!.initialized <- true; operation!.finished <- true; return(operation)
+                }
+                if(header.hasSize){selection!.index <- header.size}
+            }
             // Last is the ordinary end-based selection. A negative index is
             // converted only with a proved endpoint, never the physical tail.
             if(selection!.index<0){
@@ -8219,6 +8287,30 @@ struct WorldManager {
             path!.source <- graph.namedTarget(path!.source)
             if(path!.source==NULL){frame!.facts.outcome <- worldError; frame!.facts.detail <- "Cyclic reference source"; stopFrame(request,frame); return()}
         }
+        if(path!.fieldSource==NULL and path!.source!.node!.fieldHistory==NULL and graph.fieldSelector(path!.source!.node!.pItem)!=NULL){
+            path!.fieldSource <- makeFrame(request,path!.source!.node,path!.source)
+            path!.fieldSource!.lexicalParameters <- frame!.lexicalParameters
+            path!.fieldSource!.referenceOnly <- true
+            request!.ready.append(frame); request!.ready.append(path!.fieldSource); return()
+        }
+        if(path!.fieldSource!=NULL){
+            if(path!.fieldSource!.facts.outcome!=worldReady){frame!.facts <- path!.fieldSource!.facts; stopFrame(request,frame); return()}
+            if(path!.fieldSource!.correspondenceResult!=NULL and path!.fieldSource!.correspondenceResult!.position!=NULL){
+                path!.source <- path!.fieldSource!.correspondenceResult!.position
+            }
+        }
+        if(frame!.templateContext and path!.source!.node!.fieldHistory!=NULL and frame!.navigation!=NULL){
+            our WorldFieldHistory: proof <- path!.source!.node!.fieldHistory
+            our WorldPosition: state <- graph.fieldSupport(frame!.navigation,proof!.subject)
+            if(state!=NULL){
+                our WorldPosition: field <- fieldAtSupport(request,frame,graph.fieldViewPosition(proof,path!.source!.writable),state)
+                if(field==NULL){return()}
+                path!.source <- field
+            }else if(frame!.navigation!.temporalSupport!=NULL){
+                frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Field list reference needs a shared subject and support"
+                stopFrame(request,frame); return()
+            }
+        }
         our infonView: instructions <- frame!.node!.pItem
         // A selector sees the joined value. Walking the operand list here
         // would expose one extra list level at an explicit embedding.
@@ -8334,7 +8426,18 @@ struct WorldManager {
                path!.index!.facts.overlay!=NUM or path!.index!.facts.number.getDenominator()!=1)){
                 frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Index needs an integer value"; stopFrame(request, frame); return()
             }
-            if(path!.part!.pathMode==asTSpanField or path!.part!.pathMode==asSListField){
+            our WorldPosition: support
+            if(frame!.templateContext and path!.part!.pathMode==dotField and primitive!="" and primitive!="first" and
+               primitive!="last" and primitive!="begin" and primitive!="end" and path!.source!.node!.pItem!.value!.timelike and path!.source!.node!.pItem!.value!.listSpec!=NULL){
+                support <- graph.fieldSupport(frame!.navigation,path!.source)
+            }
+            if(support!=NULL){
+                our WorldPosition: view <- proveFieldView(request,frame,path!.source,path!.part!.path)
+                if(view==NULL){return()}
+                our WorldPosition: field <- fieldAtSupport(request,frame,view,support)
+                if(field==NULL){return()}
+                path!.operation <- temporalViewOperation(request,field,path!.part!.path,frame!.referenceOnly)
+            }else if(path!.part!.pathMode==asTSpanField or path!.part!.pathMode==asSListField){
                 our WorldPosition: selected <- temporalView(request,frame,path!.source,path!.part!.pathMode==asTSpanField)
                 if(selected==NULL){return()}
                 path!.operation <- temporalViewOperation(request,selected,path!.part!.continuation,frame!.referenceOnly)
@@ -8375,6 +8478,9 @@ struct WorldManager {
             path!.operation!.demandSize <- frame!.demandSize
             path!.operation!.lexicalParameters <- frame!.lexicalParameters
             if(frame!.referenceOnly and path!.operation!.acquireOnly){path!.operation!.referenceOnly <- true}
+            // A captured range has several original positions. The ordinary
+            // span matcher supplies their checked correspondence to a chained path.
+            if(path!.source!.node!.fieldHistory!=NULL and path!.part!.spec!=NULL){path!.operation!.referenceOnly <- false}
             request!.ready.append(frame); request!.ready.append(path!.operation); return()
         }
         if(path!.part!.pathMode==resolutionField and !path!.externalTier and path!.operation!.noMatch){
@@ -8395,6 +8501,9 @@ struct WorldManager {
         if(work!=NULL and (work!.partRef!=NULL or !work!.parts.isEmpty())){
             if(path!.nested==NULL){
                 our WorldCorrespondenceResult: selected <- path!.operation!.correspondenceResult
+                if(selected!=NULL and selected!.span and selected!.position==NULL and path!.source!.node!.fieldHistory!=NULL){
+                    selected!.position <- graph.fieldSlice(selected,path!.operation!.facts.timelike)
+                }
                 if(selected==NULL or selected!.position==NULL){frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Chained path needs one source occurrence"; stopFrame(request, frame); return()}
                 our POV:: child{940}; child!.pItem <- graph.pathBody(selected!.position!.node!.pItem, false)
                 child!.pItem!.partRef <- work!.partRef; child!.pItem!.parts <- work!.parts
@@ -8468,6 +8577,10 @@ struct WorldManager {
         }
         // Header consumers share parser waits without evaluating a recipe,
         // applying relationships or requesting any list members.
+        if(!frame!.initialized and !frame!.ordinaryFieldSpec and frame!.path==NULL and frame!.node!.pItem!.partRef==NULL and frame!.node!.pItem!.parts.isEmpty() and
+           (frame!.fieldProjection!=NULL or frame!.node!.fieldHistory!=NULL or graph.fieldSelector(frame!.node!.pItem)!=NULL)){
+            fieldHistoryStep(request,frame); return()
+        }
         if(frame!.headerOnly){
             frame!.facts <- graph.read(request, frame!.node, frame!.node!.pParent, frame!.navigation!=NULL and frame!.navigation!.input!=NULL, false, false, frame!.navigation)
             if(frame!.facts.outcome==worldWaiting){waitAt(request, frame, frame!.node!.pItem); return()}

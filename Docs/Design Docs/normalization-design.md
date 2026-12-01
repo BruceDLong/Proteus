@@ -2283,5 +2283,23 @@ settlement for the requested field. Free readings stay symbolic and contradictor
 observations reject before publication. Later requests can evaluate a retained
 expression in its original occurrence. Asking for all numeric readings demands
 each applicable field. Obtaining a reference or a known extent can leave the
-contents symbolic. Projecting the entire lifetime of a field still requires a
-separate persistence decision.
+contents symbolic. D139 supplies the persistence rule for field histories.
+
+## Cell-relative field histories (D139)
+
+A required, unique scalar field in the state listSpec establishes that role
+throughout a single subject’s represented history. Each state owns its own
+reading. Within the field-history listSpec, a reference resolves at the
+current cell’s support. For example, enter these two expressions in order.
+
+```proteus
+#System=track:{T {x:_ d:_}| {x:1 d:0} {x:3 d:2} {x:6 d:3}}
+{T (%System.x)| ...}@[2]
+```
+
+The second expression reads the original `x:3`. A whole request for
+`{T (%System.d)| ...}` reads 0, 2 and 3. A request for the extent can use
+the subject header. A cell with an established support can follow a second
+field reference directly in that state. An ordinal supplied on its own pays
+the source layout's addressing cost. A whole request uses a forward cursor.
+Explicit search continues to use its ordinary correspondence rules.

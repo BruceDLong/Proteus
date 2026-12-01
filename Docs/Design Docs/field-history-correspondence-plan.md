@@ -4,7 +4,7 @@
 **Audience:** Codex, developing Proteus on LightHigh  
 **Purpose:** Enable ordinary models of variation, velocity, acceleration and other relationships between the fields of an evolving object.  
 **Scope:** Extend and repair the existing temporal correspondence, reference, listSpec and inference machinery. Keep the current grammar. No new calculus operators, exponentiation syntax or separate mapped-list subsystem.  
-**Status:** Stages 1 and 2 are implemented under D138. Section 3 records the pre-change CLIP results. The Stage 3 persistence rule in §6.1 awaits agreement.
+**Status:** Stages 1 and 2 are implemented under D138. Stage 3 implements the cell-relative field-history rule under D139. Section 3 records the original CLIP baseline. Stage 4 remains open.
 
 ## 1. The design decision
 
@@ -58,7 +58,7 @@ The new requirement is to establish the history of a persistent field from the *
 
 ### 2.2 Persistence and identity
 
-For the initial supported class, a field declared as a persistent part of the containing object's model establishes a corresponding field role across that object's represented S-states. A homogeneous state layout with proved correspondence may also establish such a role. Codex should investigate the existing occurrence/persistence evidence that is sufficient for this result; do not require users to manually assert an identity for every adjacent pair of a normally modeled persistent field.
+A required, unique scalar field declared by a subject’s state listSpec establishes an enduring role across that subject’s represented states. Each state supplies a separate occurrence, and the reading may change. Repetition in the observed data supplies no persistence evidence of its own.
 
 Distinguish three things:
 
@@ -246,24 +246,22 @@ Run the same `d:%tprev.d` model both as a whole record history and with `@[3].d`
 
 **Objective:** Obtain a field's own T-list as an ordinary constrained history of the corresponding occurrences in the containing object's history. No generic map operator is required.
 
-### 6.1 Resolve the access route before committing syntax
+### 6.1 Cell-relative references in a listSpec
 
-Use existing grammar and occurrence navigation wherever possible. The design goal is to be able to refer to a persistent field of a thing and request its history, or request that field's history from the containing lifetime.
+Link the histories by referring to the other field inside the listSpec. For a subject called `System`, the expression `{T (%System.x)| ...}` describes a history whose cell references the original `x` at that cell’s support. Parentheses group the path in the existing grammar. `<~` supplies input for search and has no part in the field link.
 
-A desirable model-level spelling might look like `thing.location^T` when `thing.location` denotes the *enduring field*, not a particular field-state, or an ordinary named projection such as `location-history(history)` where the definition can express the proved correspondence. These are illustrative API goals, not verified runtime spellings. Existing `^T` on a selected S-state or field-state must continue to mean its represented support, and existing `.word` descriptive selection must retain its established behavior. An external-property path (`^word`) may be useful as a model-defined name for a history, but must not become an implicit magic mapping or equate the property with its bearer.
+Carry the qualified state when crossing from one role to another. At an already located support a field lookup should inspect only the state’s fixed layout. It should never translate a cell to an ordinal and walk another list to rediscover the state. A standalone ordinal into linked storage can still pay the source’s addressing cost once. An explicitly requested whole result can advance one cursor. Measure these three demands separately. A count can use the source extent without opening a state.
 
-Codex should inspect the existing providers and terminology, choose a route already supported or naturally expressible under the agreed semantics, and document it with examples. If there is no coherent existing route to name the persistent field or expose its lifetime, propose the smallest alternatives for discussion before changing grammar, established navigation semantics, or adding reserved words. The first two stages need not wait for that decision. No new punctuation is authorized by this document.
+A source-record relationship binds its neighbors in the original record and containing history. A relationship expressed on projected history members has that view as its temporal scope. Checked writes through a projected member belong to the original qualified field occurrence and outlive the creating request. Test that conflict in a fresh request and verify zero publications. Treat sparse reads and sparse writes as separate cases.
 
-Pause before implementing Stage 3. Agree with Bruce on one executable positive model proving persistence and a negative model with identical observed readings that lacks that evidence. Decide how a source-record relationship and a projected-history listSpec bind their respective neighbors, which model occurrence owns a projected constraint after the creating request is released, and how a later conflicting source write is checked. Test that conflict in a fresh request and verify zero publications. Treat sparse reads and sparse writes as separate cases.
-
-Candidate for that decision: within one represented subject history, a required, unique scalar slot in an explicit state listSpec could establish the same *role* at successive supports. The following two inputs already normalize to the same readings. Only the first supplies the proposed evidence.
+**Accepted persistence rule.** A required, unique scalar field in the state listSpec establishes the field role across one subject’s represented history, including when its reading changes. The following inputs normalize to identical readings. The first supplies that evidence through its state listSpec. The second supplies observations alone.
 
 ```proteus
 {T {x:_ d:_}| {x:1 d:0} {x:3 d:2}}
 {T {x:1 d:0} {x:3 d:2}}
 ```
 
-Each line is a separate model. CLIP prints the same closed history for both. Stage 3 would have to retain or recover the first model’s checked role obligation after normalization and request release. Reparsing the plain printed observations alone supplies no such evidence. A named state shape also works in the current normalizer: define `#sample={x:_ d:_}` and use `{T sample| {x:1 d:0} {x:3 d:2}}`. The related open outer model `#track={T {x:_ d:_}| ...}` applied to a closed literal currently needs an occurrence-width proof. Use the inline or named state shape as the positive test. Even if this rule is adopted, the enduring role “current driver” would not establish that the same person fills it at different times. Optional slots, replacements, ambiguous matches and independently rooted field histories need further evidence. This candidate awaits a decision.
+Each line is a separate model. CLIP prints the same closed history for both. The engine must retain or recover the first model’s checked role obligation after normalization and request release. Reparsing the plain printed observations alone supplies no such evidence. A named state shape also works in the current normalizer: define `#sample={x:_ d:_}` and use `{T sample| {x:1 d:0} {x:3 d:2}}`. The related open outer model `#track={T {x:_ d:_}| ...}` applied to a closed literal currently needs an occurrence-width proof. Use the inline or named state shape as the positive test. The enduring role “current driver” permits different people to fill it at different times. Optional slots, replacements, ambiguous matches and independently rooted field histories need further evidence.
 
 ### 6.2 Representation and requirements
 
@@ -279,7 +277,7 @@ For the first supported case, take a known containing history with persistent si
 
 ### 6.3 Acceptance tests
 
-Use the final documented access form, not an invented parser spelling. These are **proposed semantic tests**, not previous CLIP results.
+Use the final documented access form, not an invented parser spelling. The executable fixtures and compiled checks are reported below.
 
 Given one modeled persistent object with the three S-states:
 
@@ -297,7 +295,7 @@ Test also:
 - Two independent things with equal histories and identical field names have distinct field histories. Constraints applied to one do not alter the other.
 - A missing/optional role, uncertain persistence, a nested independent T-list, a same-named unrelated part and an incomplete/open source must not cause speculative alignment.
 - Embedded spans, full requests and selected-member requests must use the same correspondence evidence. Test bounded sparse history access and demand the selected field without gratuitously normalizing unrelated fields or the entire suffix.
-- For a whole projection retain the source cursor across members. On the same baseline, selecting each index afresh took 152, 560, 2,144 and 8,384 position visits at lengths 16, 32, 64 and 128. Check linear visits at fixed record width and nesting depth, then vary record width separately. Measure count-only, single-member and whole-history demand separately, including wrappers allocated, positions inspected and any genuine predecessor dependencies. A count-only request with an established extent needs no member wrappers.
+- For a reference at an already located cell, vary the length of the history and require zero history traversal. Check the first and last supports, same-subject siblings and an identically shaped different subject. For a whole projection retain the source cursor across members. On the same baseline, selecting each index afresh took 152, 560, 2,144 and 8,384 position visits at lengths 16, 32, 64 and 128. Check linear visits at fixed record width and nesting depth, then vary record width separately. Measure count-only, single-member and whole-history demand separately, including wrappers allocated, positions inspected and any genuine predecessor dependencies. A count-only request with an established extent needs no member wrappers.
 
 ## 7. Stage 4 — ListSpecs on alternate field histories and coupled inference
 
@@ -438,7 +436,7 @@ Proceed in separable increments:
 
 1. Reproduce the baseline; repair named temporal field navigation and arithmetic.
 2. Repair listSpec instantiation/acquisition and inverse propagation through successive fields.
-3. Agree on the positive and negative persistence cases in §6.1 before implementing field-history projection. Then establish the correspondence and document its access route.
+3. Use the accepted persistence rule and the positive and negative models in §6.1 to establish field-history correspondence and document its access route.
 4. Demonstrate listSpecs on field histories constraining the original model in both directions, with the acceptance cases above.
 
 A successful implementation should let the physical modeling work continue without having to design exponential lists or a new mapped-list syntax first. These other ideas remain available for later singlet-theory work.
@@ -462,3 +460,51 @@ The [field-history fixtures](../../Tests/fieldHistoryTests.tst) exercise whole a
 On this fixed-width family the last selection still walks to the requested record by ordinal. The number of evaluation frames stays constant. Repeating that ordinal walk separately for every field-history member would sum the prefixes and turn quadratic. Section 6.3 requires a retained cursor and a separate scaling test for Stage 3. Arbitrary affine systems can still create dense rows during elimination. These counts measure work on the specified families and exclude the bit cost of exact rational arithmetic.
 
 The rebuilt CLIP service (WorldManager 0.8, CLIP 0.9, December 1 at 14:48:57) returned the expected outcomes on 14 standalone probes. The named backward difference produced 2 and 3, and the selected named predecessor returned `d:2`. The repeated listSpec produced 2, 3 and 4, and a conflicting zero rejected with `Incompatible scalar values`. Both explicit and repeated observed differences determined the requested last location as 6. The earlier location selected before its anchor returned 1. A free requested location remained partial, whereas a known location with feasible free siblings returned 3. The D117 control still returned `{T x:3}`.
+
+### Stage 3 verification
+
+The [field-history fixtures](../../Tests/fieldHistoryTests.tst) and compiled
+`unit/fieldHistory/projectIdentity` and `unit/fieldHistory/projectScaling`
+checks exercise named and parameter-bound subjects, a reference to a second
+field list, duplicate and missing roles, support identity, a parser wait,
+embedded states, sparse access, slice writes and rejection in a fresh session.
+One million bounded states with a literal `x:7` in the model supply the
+millionth reading directly. A write to that unrepresented composite stays
+unsupported. A source without a proved endpoint keeps its open future.
+
+With record widths 2 and 8, a count created zero qualified field members.
+The last represented record needed one field member. Crossing to the other
+field from that cell visited zero history states at every length. Looking up
+a role in a fixed record costs at most one scan of its fields. Ordinary
+interior ordinal lookup in linked storage may still visit the prefix once.
+An explicit slice capture retains its selected source positions.
+
+| Represented states | 16 | 32 | 64 | 128 |
+| --- | ---: | ---: | ---: | ---: |
+| Whole projected field members | 16 | 32 | 64 | 128 |
+| Whole correspondence positions, normalized subject | 17 | 33 | 65 | 129 |
+| Whole correspondence positions, unnormalized argument | 81 | 161 | 321 | 641 |
+| Queue steps, unnormalized argument | 99 | 195 | 387 | 771 |
+
+The following is one complete CLIP input. The declaration of `Locations`
+can remain symbolic. The final expression requests the second location.
+
+```proteus
+{
+  #System=track:{T {x:_ d:_}| {x:1 d:0} {x:3 d:2} {x:6 d:3}}
+  #Locations={T (%System.x)| ...}^T
+  {T (%Locations)| ...}@[2]
+}
+```
+
+The rebuilt CLIP service returned `x:3` for both the named and direct
+second-cell references. The direct request previously reported
+`Generated external reads need dynamic dependency proofs`. Requesting the whole
+displacement history returned `{T d:0 d:2 d:3}`. The millionth bounded
+reading returned 7. Matching observations without a state listSpec reported
+`Field history needs a fixed state listSpec`, and the selected-state `^T`
+control still returned `{T x:3}`.
+
+All 60 field-history fixtures and both new compiled checks passed. The full
+suite reported one failure in 1,177 tests, the existing
+`merge/dots/align4b` open-span alignment case.

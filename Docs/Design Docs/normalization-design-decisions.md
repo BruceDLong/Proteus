@@ -6159,3 +6159,27 @@ approach is necessary for these affine chains.
 
 Field roles across a whole history remain a separate design question. Shared
 temporal support under D117 establishes a field occurrence in one state.
+
+## D139. Link a field-history cell to the field at its containing state
+
+Accept the fixed state listSpec as the persistence evidence. One required
+scalar role identifies separate occurrences across one subject’s represented
+states. Observations alone cannot distinguish a persistent role from
+coincidentally similar records. Qualify the role by its source subject and
+declaration. Preserve the selected field and the containing state independently,
+so two different fields can share boundary witnesses.
+
+Use an ordinary grouped reference as the field-history listSpec, for example
+`{T (%System.x)| ...}`. Parentheses delimit the path before the listSpec
+separator. The relation retains the subject and role. A request starting
+at a supported cell already has its containing state and can resolve another
+field locally. A full read keeps the existing logical layout cursor across
+records and embedded spans. Matching the two histories by searching a list,
+or computing an ordinal for every cell and seeking into the other list,
+would discard that evidence and can sum successively longer prefixes.
+
+A bounded sparse selection can borrow a literal field declaration under its
+source repetition occurrence. A checked write needs an actual writable field.
+Plain data, an absent field, an open-ended state shape, competing declarations
+and an independently timed field do not establish this correspondence. Stage 4
+covers applying coupled constraints among these histories.

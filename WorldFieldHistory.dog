@@ -1,0 +1,324 @@
+// A field role borrows the qualified subject and the required declaration in
+// its state listSpec. Neither a repeated field name nor a reading is a role.
+struct WorldFieldHistory {
+    our WorldPosition: subject
+    our infonView: sourceSpec
+    our infonView: shape
+    our POV: declaration
+    our WordUse: role
+    me int64: ordinal
+    me int64: width
+    our infonView: header
+}
+struct POV { our WorldFieldHistory: fieldHistory }
+struct WorldScalar { our WorldFieldHistory: fieldHistory }
+struct WorldWalkLevel { our WorldPosition: fieldView }
+struct WorldFrame {
+    our WorldFieldProjection: fieldProjection
+    me bool: ordinaryFieldSpec <- false
+}
+struct WorldPath { our WorldFrame: fieldSource }
+struct WorldFieldProjection {
+    our WorldFrame: input
+    our WorldPosition: subject
+    our WorldPosition: view
+    our WorldWalk: walk
+    our WorldFrame: member
+}
+struct WorldRequest {
+    me uint64: fieldHistoryStatesWalked <- 0
+    me uint64: fieldHistorySlots <- 0
+    me uint64: fieldHistoryMembers <- 0
+}
+
+struct WorldPOVGraph {
+    // The listSpec names an individual or parameter and a field at the
+    // current support, e.g. {T (%track.x)| ...}. Search has a separate input.
+    our infonView: fieldSelector(our infonView: item) <- {
+        if(item==NULL or item!.value==NULL or item!.value!.listSpec==NULL or item!.funcArgs!=NULL or
+           item!.argPos!=apNoArgs or item!.type!=NULL or item!.wordArguments!=NULL or !item!.wrkList.isEmpty() or
+           item!.invertMatch or item!.doReply or item!.viewMode!=vmOverlay or item!.value!.evalMode!=emLiteral or
+           !item!.value!.timelike or !item!.value!.tailUnfinished or item!.value!.items.head!=NULL or
+           item!.infSize!.evalMode!=emUnknown){return(NULL)}
+        our infonView: spec <- item!.value!.listSpec
+        if(spec!.value!.evalMode==emGroup and pureRecordProjectionRoot(spec) and spec!.type==NULL and
+           spec!.value!.items.head!=NULL and spec!.value!.items.head===spec!.value!.items.tail){
+            spec <- spec!.value!.items.head!.pItem
+        }
+        if(spec!.viewMode!=vmCursor or (spec!.cursorMode!=cmNamed and spec!.cursorMode!=cmParameter) or
+           spec!.type!=NULL or spec!.invertMatch or !spec!.wrkList.isEmpty() or !spec!.parts.isEmpty() or
+           spec!.innr!=NULL or spec!.funcArgs!=NULL){return(NULL)}
+        if(spec!.partRef==NULL){return(spec)}
+        if(spec!.partRef!.pathMode!=dotField or spec!.partRef!.spec!=NULL or spec!.partRef!.continuation!=NULL){return(NULL)}
+        our infonView: name <- spec!.partRef!.path
+        if(name==NULL or name!.type==NULL or pathOperator(name)=="" or !name!.wrkList.isEmpty() or
+           !name!.parts.isEmpty() or name!.partRef!=NULL){return(NULL)}
+        me string: spelling <- name!.type!.typeID()
+        if(spelling=="first" or spelling=="last" or spelling=="begin" or spelling=="end"){return(NULL)}
+        return(spec)
+    }
+    our WorldPosition: fieldViewPosition(our WorldFieldHistory: proof, me bool: writable <- true) <- {
+        our POV:: view{951}; view!.pItem <- proof!.header; view!.fieldHistory <- proof
+        our WorldPosition: result <- position(view); result!.writable <- writable and proof!.subject!.writable
+        return(result)
+    }
+    // A captured slice already contains its checked source positions. Keep
+    // those handles for chained paths without searching the subject again.
+    our WorldPosition: fieldSlice(our WorldCorrespondenceResult: span, me bool: temporal) <- {
+        our POV:: container{951}; Allocate(container!.pItem)
+        our infonView: body <- container!.pItem
+        body!.itmMode <- mItem; body!.viewMode <- vmOverlay; body!.streamState <- parseDone; body!.orderMode <- uOrdered
+        body!.value!.overlayType <- LST; body!.value!.evalMode <- emLiteral; body!.value!.timelike <- temporal
+        body!.infSize!.overlayType <- NUM; body!.infSize!.evalMode <- emLiteral
+        me int64: count <- span!.positions.size(); body!.infSize!.num <- count
+        body!.value!.items.privateLinks <- true
+        withEach field in span!.positions{
+            if(field!.temporalSupport==NULL){return(NULL)}
+            our infonView:: reference; reference!.itmMode <- mItem; reference!.streamState <- parseDone
+            reference!.viewMode <- vmAny; reference!.value!.evalMode <- emUnknown; reference!.infSize!.evalMode <- emUnknown
+            our POV: member <- body!.value!.items.append(reference,false,951)
+            member!.discreteTemporalState <- field!.temporalSupport
+        }
+        return(position(container))
+    }
+    // An anchored reference crosses roles at its exact state. Embedded
+    // storage contributes no additional state to this correspondence.
+    our WorldPosition: fieldSupport(our WorldPosition: cell, our WorldPosition: subject) <- {
+        while(cell!=NULL){
+            if(cell!.temporalSupport!=NULL){cell <- cell!.temporalSupport!.extent}
+            if(cell==NULL or cell!.constraintRoot){return(NULL)}
+            our WorldPosition: parent <- cell!.parent
+            if(parent!=NULL and !cell!.embedded){
+                while(parent!.embedded and parent!.parent!=NULL){parent <- parent!.parent}
+                if(samePosition(parent,subject)){return(cell)}
+                if(parent!.node!.pItem!.value!.timelike){return(NULL)}
+            }
+            cell <- cell!.parent
+        }
+        return(NULL)
+    }
+    // One bounded, unrepresented state has an ordinal in the source's own
+    // repetition family. Borrow its field declaration under that distinct
+    // state origin. Writes still require a represented composite destination.
+    our WorldPosition: sparseFieldMember(our WorldRequest: request, our WorldWalk: walk, our WorldWalkLevel: level) <- {
+        our WorldPosition: subject <- level!.position
+        our WorldFieldHistory: proof <- level!.fieldView!.node!.fieldHistory
+        our infonView: item <- subject!.node!.pItem
+        me FlexNum: index <- walk!.stopIndex-level!.firstPosition-1
+        if(request!.identities==NULL or !samePosition(subject,proof!.subject) or !pureRecordProjectionRoot(item) or
+           item!.value!.sizeMode!=fromGiven or item!.infSize!.evalMode!=emLiteral or index<0 or
+           index>=item!.infSize!.num or index>FlexNum("9223372036854775807")-FlexNum(toString(subject!.node!.repetitionSpan.startOrdinal)) or
+           proof!.declaration!.pItem!.value!.evalMode!=emLiteral or !pureRecordProjectionRoot(proof!.declaration!.pItem)){return(NULL)}
+        our POV: source <- request!.identities!.getOrCreateIndexedRepetitionOccurrence(subject!.node,index.getNumerator().convertToIntVal())
+        if(source==NULL){return(NULL)}
+        our WorldPosition: state <- position(source,subject)
+        state!.sparseMember <- true; state!.writable <- false
+        our POV:: record{951}; record!.pItem <- proof!.shape
+        state <- representedPosition(record,state)
+        our WorldTemporalSupport:: support
+        support!.state <- position(proof!.declaration,state); support!.extent <- state; support!.history <- level!.fieldView
+        // The literal comes directly from the model. Reapplying that model
+        // by traversing an unrepresented suffix would merely rediscover it.
+        support!.state!.constraintRoot <- true
+        walk!.position <- walk!.stopIndex; request!.fieldHistoryMembers <+- 1
+        return(supportedState(support))
+    }
+    our WorldPosition: fieldMember(our WorldRequest: request, our WorldWalk: walk,
+                                    our WorldPosition: view, our WorldPosition: state) <- {
+        our WorldFieldHistory: proof <- view!.node!.fieldHistory
+        if(proof!.subject!.node!.pItem!.value!.listSpec!==proof!.sourceSpec){
+            walk!.outcome <- worldPartial; walk!.detail <- "The subject state listSpec has changed"; return(NULL)
+        }
+        our infonView: item <- state!.node!.pItem
+        walk!.detail <- "Field history needs one represented scalar in its declared state slot"
+        if(item!.streamState==parseStarted or item!.streamState==parseListReady){
+            walk!.outcome <- worldWaiting; walk!.waiting <- item; return(NULL)
+        }
+        if(item!.streamState!=parseDone or item!.graphParseError!="" or item!.value!.evalMode!=emLiteral or
+           item!.value!.overlayType!=LST or item!.value!.timelike or item!.invertMatch or item!.value!.tailUnfinished){
+            walk!.outcome <- worldUnsupported; return(NULL)
+        }
+        our POV: slot <- item!.value!.items.head
+        our POV: selected
+        me int64: ordinal <- 0
+        while(slot!=NULL){
+            request!.fieldHistorySlots <+- 1
+            if(slot!.pItem!.streamState==parseStarted or slot!.pItem!.streamState==parseListReady){
+                walk!.outcome <- worldWaiting; walk!.waiting <- slot!.pItem; return(NULL)
+            }
+            if(slot!.pItem!.graphParseError!=""){walk!.outcome <- worldError; walk!.detail <- slot!.pItem!.graphParseError; return(NULL)}
+            if(slot!.isSubItm){walk!.outcome <- worldUnsupported; return(NULL)}
+            our WordUse: label <- slot!.pItem!.type
+            if(label==NULL and slot!.pItem!.addedTypes.size()==1){label <- slot!.pItem!.addedTypes[0]}
+            me bool: declaredSlot <- label==NULL and item!.orderMode!=uUnordered and
+                proof!.shape!.orderMode!=uUnordered and ordinal==proof!.ordinal
+            if(declaredSlot or (label!=NULL and label!.typeID()==proof!.role!.typeID())){
+                if(selected!=NULL or (item!.orderMode!=uUnordered and ordinal!=proof!.ordinal) or slot!.pItem!.invertMatch or
+                   slot!.pItem!.value!.overlayType==LST and slot!.pItem!.value!.evalMode==emLiteral){
+                    walk!.outcome <- worldUnsupported; return(NULL)
+                }
+                if(label!=NULL){
+                    me WorldScalar: name; name <- bind(request,name,label,slot!.pItem!.lexicalScope,state)
+                    if(name.outcome!=worldReady or compareNominal(name.nominal,proof!.role)!=worldReady){
+                        walk!.outcome <- worldUnsupported; return(NULL)
+                    }
+                }
+                selected <- slot
+            }
+            ordinal <+- 1; slot <- slot!.next
+        }
+        if(ordinal!=proof!.width or selected==NULL){walk!.outcome <- worldPartial; return(NULL)}
+        our WorldTemporalSupport:: support
+        support!.state <- position(selected,state); support!.state!.writable <- support!.state!.writable and view!.writable
+        support!.extent <- state; support!.history <- view
+        request!.fieldHistoryMembers <+- 1
+        return(supportedState(support))
+    }
+}
+
+struct WorldManager {
+    our WorldPosition: proveFieldView(our WorldRequest: request, our WorldFrame: frame,
+                                      our WorldPosition: subject, our infonView: selector) <- {
+        our infonView: history <- subject!.node!.pItem
+        me WorldScalar: header <- graph.temporalHeader(request,subject)
+        if(header.outcome==worldWaiting){waitAt(request,frame,history); return(NULL)}
+        if(header.outcome!=worldReady){frame!.facts <- header; stopFrame(request,frame); return(NULL)}
+        me WorldScalar: wanted
+        wanted <- graph.bind(request,wanted,selector!.type,selector!.lexicalScope,frame!.navigation)
+        if(wanted.outcome!=worldReady){frame!.facts <- wanted; stopFrame(request,frame); return(NULL)}
+        our infonView: shape <- history!.value!.listSpec
+        if(shape!=NULL and graph.pathOperator(shape)!="" and graph.pureRecordProjectionRoot(shape) and shape!.wordArguments==NULL){
+            me WorldScalar: binding; binding <- graph.bind(request,binding,shape!.type,shape!.lexicalScope,subject)
+            if(binding.outcome!=worldReady){frame!.facts <- binding; stopFrame(request,frame); return(NULL)}
+            if(binding.nominal!=NULL){shape <- binding.nominal!.defToUse}
+        }
+        if(shape!=NULL and (shape!.streamState==parseStarted or shape!.streamState==parseListReady)){
+            waitAt(request,frame,shape); return(NULL)
+        }
+        if(!header.timelike or header.overlay!=LST or !header.hasValue or header.negative or header.order==uUnordered or
+           !graph.pureRecordProjectionRoot(history) or shape==NULL or !graph.pureRecordProjectionRoot(shape) or
+           shape!.value!.overlayType!=LST or shape!.value!.evalMode!=emLiteral or shape!.value!.timelike or
+           shape!.value!.tailUnfinished or shape!.value!.listSpec!=NULL or shape!.type!=NULL){
+            frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "Field history needs a fixed state listSpec"
+            stopFrame(request,frame); return(NULL)
+        }
+        our WorldFieldHistory:: proof; proof!.subject <- subject; proof!.sourceSpec <- history!.value!.listSpec; proof!.shape <- shape
+        our POV: slot <- shape!.value!.items.head
+        me int64: ordinal <- 0
+        while(slot!=NULL){
+            request!.fieldHistorySlots <+- 1
+            our infonView: field <- slot!.pItem
+            if(field!.streamState==parseStarted or field!.streamState==parseListReady){waitAt(request,frame,field); return(NULL)}
+            if(slot!.isSubItm or field!.type==NULL or field!.invertMatch or field!.useMode!=umAssert){break()}
+            if(field!.type!.typeID()==wanted.nominal!.typeID()){
+                if(proof!.declaration!=NULL or (field!.value!.evalMode!=emUnknown and field!.value!.evalMode!=emLiteral) or (field!.value!.overlayType!=NUM and field!.value!.overlayType!=STR)){break()}
+                me WorldScalar: role; role <- graph.bind(request,role,field!.type,field!.lexicalScope,subject)
+                if(role.outcome!=worldReady or graph.compareNominal(role.nominal,wanted.nominal)!=worldReady){break()}
+                proof!.role <- role.nominal; proof!.declaration <- slot; proof!.ordinal <- ordinal
+            }
+            ordinal <+- 1; slot <- slot!.next
+        }
+        if(slot!=NULL or proof!.declaration==NULL or (shape!.infSize!.evalMode==emLiteral and shape!.infSize!.num!=ordinal)){
+            frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "State listSpec needs a required unique scalar field"
+            stopFrame(request,frame); return(NULL)
+        }
+        proof!.width <- ordinal; Allocate(proof!.header)
+        our infonView: body <- proof!.header
+        body!.itmMode <- mItem; body!.viewMode <- vmOverlay; body!.streamState <- parseDone; body!.orderMode <- uOrdered
+        body!.value!.overlayType <- LST; body!.value!.evalMode <- emLiteral; body!.value!.timelike <- true
+        body!.value!.tailUnfinished <- header.openTail; body!.value!.sizeMode <- history!.value!.sizeMode
+        body!.infSize!.overlayType <- NUM; body!.infSize!.evalMode <- emUnknown
+        if(header.hasSize){body!.infSize!.evalMode <- emLiteral; body!.infSize!.num <- header.size}
+        return(graph.fieldViewPosition(proof))
+    }
+
+    our WorldPosition: fieldAtSupport(our WorldRequest: request, our WorldFrame: frame,
+                                      our WorldPosition: view, our WorldPosition: state) <- {
+        our WorldWalk:: check
+        our WorldPosition: field <- graph.fieldMember(request,check,view,state)
+        if(field==NULL){walkReady(request,frame,check)}
+        return(field)
+    }
+    void: fieldHistoryStep(our WorldRequest: request, our WorldFrame: frame) <- {
+        if(frame!.fieldProjection==NULL){Allocate(frame!.fieldProjection)}
+        our WorldFieldProjection: projection <- frame!.fieldProjection
+        if(projection!.view==NULL){
+            if(frame!.node!.fieldHistory!=NULL){
+                if(!frame!.node!.pItem!.wrkList.isEmpty()){
+                    frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "A whole field-list constraint needs checked correspondence"
+                    stopFrame(request,frame); return()
+                }
+                projection!.view <- graph.fieldViewPosition(frame!.node!.fieldHistory,frame!.navigation==NULL or frame!.navigation!.writable)
+            }
+            else{
+                our infonView: item <- frame!.node!.pItem
+                our infonView: spec <- graph.fieldSelector(item)
+                if(projection!.subject==NULL and spec!.cursorMode==cmParameter and frame!.lexicalParameters!=NULL and
+                   frame!.lexicalParameters!.arguments.containsKey(spec!.parameterName)){
+                    our WorldArgumentBinding: argument <- frame!.lexicalParameters!.arguments.at(spec!.parameterName)
+                    if(!argument!.omitted and argument!.expression!=NULL and graph.pureRecordProjectionRoot(argument!.expression!.pItem) and
+                       argument!.expression!.pItem!.value!.timelike and argument!.expression!.pItem!.value!.evalMode==emLiteral){
+                        projection!.subject <- graph.position(argument!.expression)
+                        projection!.subject!.parameters <- graph.parameterScope(argument!.caller)
+                        projection!.subject!.writable <- !argument!.borrowed
+                    }
+                }
+                if(projection!.input==NULL and projection!.subject==NULL){
+                    our POV:: input{951}; input!.pItem <- graph.pathBody(spec,false)
+                    projection!.input <- makeFrame(request,input,frame!.navigation)
+                    projection!.input!.lexicalParameters <- frame!.lexicalParameters
+                    projection!.input!.referenceOnly <- true; projection!.input!.acquireOnly <- true
+                    request!.ready.append(frame); request!.ready.append(projection!.input); return()
+                }
+                if(projection!.input!=NULL){
+                    if(projection!.input!.facts.outcome!=worldReady){frame!.facts <- projection!.input!.facts; stopFrame(request,frame); return()}
+                    our WorldCorrespondenceResult: ref <- projection!.input!.correspondenceResult
+                    if(ref==NULL or ref!.position==NULL){frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Field history needs its subject occurrence"; stopFrame(request,frame); return()}
+                    projection!.subject <- graph.namedTarget(ref!.position)
+                }
+                if(projection!.subject==NULL){frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Field history lost its subject"; stopFrame(request,frame); return()}
+                if(spec!.partRef==NULL and projection!.subject!.node!.fieldHistory!=NULL){
+                    projection!.view <- graph.fieldViewPosition(projection!.subject!.node!.fieldHistory,projection!.subject!.writable)
+                }else if(spec!.partRef==NULL or !projection!.subject!.node!.pItem!.value!.timelike){
+                    // A scalar parameter or an ordinary record selection remains
+                    // a conventional repeated value with its own endpoint.
+                    frame!.ordinaryFieldSpec <- true; frame!.fieldProjection <- NULL
+                    request!.ready.append(frame); return()
+                }else{projection!.view <- proveFieldView(request,frame,projection!.subject,spec!.partRef!.path)}
+                if(projection!.view==NULL){return()}
+            }
+            frame!.facts <- graph.read(request,projection!.view!.node)
+            if(frame!.facts.outcome==worldWaiting){
+                our infonView: waiting <- projection!.view!.node!.fieldHistory!.subject!.node!.pItem
+                projection!.view <- NULL; waitAt(request,frame,waiting); return()
+            }
+            if(frame!.facts.outcome!=worldReady){stopFrame(request,frame); return()}
+            frame!.facts.fieldHistory <- projection!.view!.node!.fieldHistory
+            Allocate(frame!.correspondenceResult); frame!.correspondenceResult!.position <- projection!.view
+            if(frame!.headerOnly){request!.acquiredHeader <- frame!.facts}
+            if(frame!.referenceOnly or frame!.headerOnly){frame!.initialized <- true; frame!.finished <- true; return()}
+            Allocate(projection!.walk); projection!.walk!.push(projection!.view)
+            Allocate(frame!.facts.sequence)
+        }
+        if(projection!.member!=NULL){
+            our WorldFrame: member <- projection!.member
+            if(member!.facts.outcome!=worldReady){frame!.facts <- member!.facts; stopFrame(request,frame); return()}
+            if(!graph.appendMember(frame!.facts.sequence,member)){frame!.facts.outcome <- worldError; frame!.facts.detail <- "Field history length overflow"; stopFrame(request,frame); return()}
+            frame!.facts.contentsComplete <- frame!.facts.contentsComplete and graph.completeFacts(member!.facts,false)
+            projection!.member <- NULL
+        }
+        our WorldPosition: field <- graph.nextPosition(request,projection!.walk)
+        if(!walkReady(request,frame,projection!.walk)){return()}
+        if(field==NULL or field!.tail){
+            if(field!=NULL){frame!.facts.openTail <- true}
+            else if(!frame!.facts.openTail){
+                me FlexNum: count <- FlexNum(graph.sequenceLength(frame!.facts.sequence))
+                if(frame!.facts.hasSize and frame!.facts.size!=count){frame!.facts.outcome <- worldRejected; frame!.facts.detail <- "Field history extent conflicts with represented states"; stopFrame(request,frame); return()}
+                frame!.facts.hasSize <- true; frame!.facts.size <- count
+            }
+            frame!.initialized <- true; frame!.finished <- true; return()
+        }
+        projection!.member <- makeFrame(request,field!.node,field)
+        request!.ready.append(frame); request!.ready.append(projection!.member)
+    }
+}

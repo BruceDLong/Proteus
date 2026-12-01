@@ -171,6 +171,8 @@ TestsToRun = `
     unit/fieldHistory/connectedScaling
     unit/fieldHistory/temporalScaling
     unit/fieldHistory/symbolicDemand
+    unit/fieldHistory/projectIdentity
+    unit/fieldHistory/projectScaling
     unit/wordArguments/partial
     unit/parserWords/parameters
     unit/parserWords/invalidParameters
@@ -864,6 +866,10 @@ struct GLOBAL {
             our WorldRequest: handle <- agent!.normalize(testPov)
             handle!.waitForCompletion()
             me WorldStatus: state <- handle!.status()
+            if(expected=="<UNSUPPORTED>"){
+                if(state.outcome!=worldUnsupported){FAIL("Expected unsupported: "+in)}
+                return()
+            }
             if(state.outcome==worldUnsupported){FAIL("UNSUPPORTED: "+state.detail)}
             if(state.outcome==worldError){FAIL("ENGINE_ERROR: "+state.detail)}
             if(state.outcome==worldWaiting or state.outcome==worldReady or state.outcome==worldCancelled){
@@ -3383,6 +3389,113 @@ struct GLOBAL {
         request <- agent.normalize(call.target)
         if(request!.status().outcome!=worldUnsupported or toString(shared.target!.pItem)!=before){FAIL("Borrowed argument literal was modified or lost its scope")}
         agent.endWorldSessions(); modelMngr.clear()
+    }
+    void: unit_fieldHistory_projectIdentity(me string: testName) <- {
+        me Agent: agent; Allocate(agent.identityRegistry); agent.worldManager.control!.identities <- agent.identityRegistry
+        me WorldParseResult: creation <- agent.worldManager.parse("#System=track:{T {x:_ d:_}| {x:3 d:3} {x:%? d:3}}")
+        our WorldRequest: created <- agent.normalize(creation.target)
+        if(created!.failed()){FAIL("Subject binding failed: "+created!.error())}
+        me WorldParseResult: parsed <- agent.worldManager.parse("{T (%System.x)| ...}")
+        if(parsed.target==NULL){FAIL(parsed.error)}
+        our WorldPosition: expression <- agent.worldManager.graph.position(parsed.target)
+        our WorldRequest: header <- agent.worldManager.acquireHeader(agent.startSession(),expression,agent.getLocaleBaseName(),agent.world,agent.identityRegistry)
+        if(!header!.complete() or header!.provenance==NULL or header!.fieldHistoryMembers!=0){FAIL("Missing lazy field view: "+header!.error())}
+        our WorldPosition: view <- header!.provenance!.position
+        if(view!.node!.fieldHistory==NULL){FAIL("Missing source role")}
+        our WorldPosition: subject <- view!.node!.fieldHistory!.subject
+        our WorldPosition: state <- agent.worldManager.graph.position(subject!.node!.pItem!.value!.items.tail,subject)
+        our WorldPosition: original <- agent.worldManager.graph.position(state!.node!.pItem!.value!.items.head,state)
+        our WorldRequest: member <- agent.worldManager.select(agent.startSession(),view,temporalViewPart("@[2]"))
+        if(!member!.complete() or member!.provenance==NULL){FAIL("Missing projected occurrence: "+member!.error())}
+        our WorldPosition: field <- member!.provenance!.position
+        if(!agent.worldManager.graph.samePosition(field,original) or field!.temporalSupport==NULL or
+           !agent.worldManager.graph.samePosition(field!.temporalSupport!.extent,state) or
+           !agent.worldManager.graph.samePosition(field!.temporalSupport!.history,view)){FAIL("Projected occurrence lost its state or role")}
+        our WorldRequest: first <- agent.worldManager.select(agent.startSession(),view,temporalViewPart("@[1]"))
+        if(!first!.complete() or first!.provenance==NULL or agent.worldManager.graph.samePosition(first!.provenance!.position,field)){FAIL("Merged distinct occurrences")}
+        agent.worldManager.prepareInput(original!.node!.pItem)
+        our WorldRequest: pending <- agent.worldManager.select(agent.startSession(),view,temporalViewPart("@[2]"))
+        if(pending!.status().outcome!=worldWaiting or pending!.fieldHistoryMembers!=0){FAIL("Unfinished field lost its input wait")}
+        original!.node!.pItem!.streamState <- parseDone; agent.worldManager.inputReady(original!.node!.pItem)
+        if(!pending!.complete() or pending!.selectedSource()!==original!.node or pending!.fieldHistoryMembers!=1){FAIL("Resumed selection lost its source")}
+        // A fresh expression in a later session still addresses the same source.
+        me WorldParseResult: alias <- agent.worldManager.parse("#Locations={T (%System.x)| ...}^T")
+        our WorldRequest: named <- agent.normalize(alias.target)
+        if(named!.failed() or named!.fieldHistoryMembers!=0 or named!.fieldHistoryStatesWalked!=0){FAIL("Naming a field list evaluated its members")}
+        me WorldParseResult: write <- agent.worldManager.parse("{T (%Locations)| ...}@[2]=3")
+        our POV: changed <- original!.node
+        our WorldRequest: written <- agent.normalize(write.target)
+        if(!written!.complete() or changed!.pItem!.value!.evalMode!=emLiteral or changed!.pItem!.fetchInt()!=3){FAIL("Write missed original field: "+written!.error())}
+        agent.endWorldSessions()
+        me WorldParseResult: other <- agent.worldManager.parse("{T (%System.x)| ...}@[2]=8")
+        our WorldRequest: conflict <- agent.normalize(other.target)
+        if(conflict!.status().outcome!=worldRejected or conflict!.publications!=0 or changed!.pItem!.fetchInt()!=3){FAIL("A fresh view lost the checked reading: "+conflict!.error())}
+        agent.endWorldSessions(); modelMngr.clear()
+    }
+    void: unit_fieldHistory_projectScaling(me string: testName) <- {
+        me List<int>: lengths <- [16,32,64,128]
+        me List<int>: widths <- [2,8]
+        withEach width in widths{
+            me string: shape <- "{"
+            withEach col in range 0 .. width{shape <+- "f"+toString(col)+":_ "}
+            shape <+- "}"
+            withEach length in lengths{
+                me Agent: agent
+                me string: syntax <- "{T "+shape+"| "
+                withEach row in range 0 .. length{
+                    syntax <+- "{"
+                    withEach col in range 0 .. width{syntax <+- "f"+toString(col)+":"+toString(row+col)+" "}
+                    syntax <+- "} "
+                }
+                me WorldParseResult: creation <- agent.worldManager.parse("#System=track:"+syntax+"}")
+                if(creation.target==NULL or agent.normalize(creation.target)!.failed()){FAIL("Could not bind the scaling subject")}
+                me WorldParseResult: parsed <- agent.worldManager.parse("{T (%System.f0)| ...}")
+                if(parsed.target==NULL){FAIL(parsed.error)}
+                our WorldRequest: header <- agent.worldManager.acquireHeader(agent.startSession(),agent.worldManager.graph.position(parsed.target),agent.getLocaleBaseName(),agent.world,agent.identityRegistry)
+                if(!header!.complete() or !header!.acquiredHeader.hasSize or header!.acquiredHeader.size!=length or
+                   header!.fieldHistoryMembers!=0 or header!.correspondencePositions!=0 or header!.fieldHistorySlots!=width){
+                    FAIL("Count enumerated fields or lost its extent: "+header!.error())
+                }
+                our WorldRequest: one <- agent.worldManager.select(agent.startSession(),header!.provenance!.position,temporalViewPart("@["+toString(length)+"]"))
+                if(!one!.complete() or one!.provenance==NULL or one!.selectedSource()!.pItem!.fetchInt()!=length-1 or
+                   one!.fieldHistoryStatesWalked!=1 or one!.fieldHistoryMembers!=1 or one!.fieldHistorySlots!=width or one!.correspondencePositions>4){
+                    FAIL("Single demand inspected unrelated fields: "+one!.error())
+                }
+                // Evaluate the other role's actual listSpec in the last cell's
+                // qualified context, just as a listSpec prerequisite does.
+                me WorldParseResult: linked <- agent.worldManager.parse("{T (%System.f1)| ...}")
+                our POV:: destination{951}; Allocate(destination!.pItem)
+                our WorldRequest: crossing <- agent.worldManager.newRequest(agent.startSession(),destination,agent.getLocaleBaseName(),agent.world,agent.identityRegistry)
+                our POV:: reference{951}; reference!.pItem <- agent.worldManager.graph.fieldSelector(linked.target!.pItem)
+                crossing!.root <- agent.worldManager.makeFrame(crossing,reference,one!.provenance!.position)
+                crossing!.root!.templateContext <- true; crossing!.root!.referenceOnly <- true
+                crossing!.ready.append(crossing!.root); agent.worldManager.run(crossing)
+                if(!crossing!.complete() or crossing!.selectedSource()==NULL or crossing!.selectedSource()!.pItem!.fetchInt()!=length or
+                   crossing!.fieldHistoryStatesWalked!=0 or crossing!.fieldHistoryMembers!=1 or crossing!.fieldHistorySlots!=2*width or
+                   !agent.worldManager.graph.samePosition(one!.provenance!.position!.temporalSupport!.extent,
+                       crossing!.provenance!.position!.temporalSupport!.extent)){
+                    FAIL("A cell-relative reference searched the history or lost its support: "+crossing!.error())
+                }
+                our WorldRequest: whole <- agent.normalize(parsed.target)
+                print("Field history ",length,"x",width," count/selected/whole members ",header!.fieldHistoryMembers,"/",one!.fieldHistoryMembers,"/",whole!.fieldHistoryMembers,
+                    " whole positions ",whole!.correspondencePositions," slots ",whole!.fieldHistorySlots," frames ",whole!.framesCreated,"\n")
+                if(!whole!.complete() or whole!.fieldHistoryStatesWalked!=length or whole!.fieldHistoryMembers!=length or whole!.fieldHistorySlots!=(length+1)*width or
+                   whole!.correspondencePositions>3*length+8 or whole!.framesCreated>3*length+8){
+                    FAIL("Whole field history lost its forward traversal: "+whole!.error())
+                }
+                me WorldParseResult: definition <- agent.worldManager.parse("{#xs(h)={T (%h.f0)| ...}}")
+                if(agent.normalize(definition.target)!.failed()){FAIL("Could not bind parameterized field list")}
+                me WorldParseResult: call <- agent.worldManager.parse("xs("+syntax+"})")
+                our WorldRequest: raw <- agent.normalize(call.target)
+                print("Raw field history ",length,"x",width," positions ",raw!.correspondencePositions," frames ",raw!.framesCreated," queue ",raw!.queueSteps,"\n")
+                if(!raw!.complete() or raw!.fieldHistoryStatesWalked!=length or raw!.fieldHistoryMembers!=length or
+                   raw!.fieldHistorySlots!=(length+1)*width or raw!.correspondencePositions>8*length+8 or
+                   raw!.framesCreated>4*length+8 or raw!.queueSteps>12*length+32){
+                    FAIL("Unnormalized subject lost its bounded field correspondence: "+raw!.error())
+                }
+                agent.endWorldSessions(); modelMngr.clear()
+            }
+        }
     }
     void: unit_fieldHistory_connectedScaling(me string: testName) <- {
         me List<int>: widths <- [16,32,64,128]

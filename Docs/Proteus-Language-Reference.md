@@ -812,8 +812,15 @@ A **support** identifies the represented temporal extent over which a state or p
 
 - A temporal member establishes its own support within its history.
 - An ordinary S-part borrows its containing represented state's support. Nested S-containment can share that time while retaining separate structural and lexical scopes.
-- A part's shared support does not establish its lifetime. Collecting same-named fields across a whole's states would require an additional persistence and correspondence proof.
+- A field-state's `^T` covers its represented support. A required, unique scalar field in the subject’s state listSpec also establishes the corresponding role across that subject’s history.
 - A nested T-list retains its own temporal level. The engine does not align independent histories by equal values, matching names or equal ordinal indices.
+
+A field-history listSpec can refer to a named subject or a bound parameter.
+For example, after `#System=track:{T {x:_ d:_}| {x:1 d:0} {x:3 d:2}}`,
+`{T (%System.x)| ...}` refers to the original `x` at each represented
+support. Appending `@[2]` reads `x:3`. The parentheses group the reference
+inside the listSpec. To name this view symbolically, enter `#Locations={T (%System.x)| ...}^T`. A second listSpec can then refer to it with `{T (%Locations)| ...}`. Equal field names in observations alone supply no role
+declaration. `%System@[2].x^T` continues to denote a one-member window.
 
 For a supported state or part, `.begin` and `.end` expose the support's identity-bearing boundaries. The state's S- and T-views agree on those boundaries; parts can share the whole state's boundaries. Printed `NULL:` labels identify boundary occurrences, not timestamps or measured durations. Shared boundaries do not identify different parts with each other.
 
