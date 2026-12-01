@@ -168,6 +168,9 @@ TestsToRun = `
     unit/wordArguments/isolation
     unit/wordArguments/invalidCalls
     unit/wordArguments/alternateHistory
+    unit/fieldHistory/connectedScaling
+    unit/fieldHistory/temporalScaling
+    unit/fieldHistory/symbolicDemand
     unit/wordArguments/partial
     unit/parserWords/parameters
     unit/parserWords/invalidParameters
@@ -3379,6 +3382,129 @@ struct GLOBAL {
         me WorldParseResult: call <- agent.worldManager.parse("holder")
         request <- agent.normalize(call.target)
         if(request!.status().outcome!=worldUnsupported or toString(shared.target!.pItem)!=before){FAIL("Borrowed argument literal was modified or lost its scope")}
+        agent.endWorldSessions(); modelMngr.clear()
+    }
+    void: unit_fieldHistory_connectedScaling(me string: testName) <- {
+        me List<int>: widths <- [16,32,64,128]
+        withEach width in widths{
+            withEach order in range 0 .. 2{
+                me Agent: agent
+                me string: names; me string: args; me string: equations
+                withEach idx in range 0 .. width{
+                    if(idx>0){names <+- ","; args <+- ","}
+                    names <+- "a"+toString(idx); args <+- "_"
+                    if(idx>0){
+                        me int64: right <- idx
+                        if(order==1){right <- width-idx}
+                        equations <+- "**(%a"+toString(right)+" -(%a"+toString(right-1)+"))=1 "
+                    }
+                }
+                me int64: middle <- width/2
+                me string: program <- "{#chain("+names+")={"+equations+"%a"+toString(middle)+"="+toString(middle)+" %a0 %a"+toString(width-1)+"} chain("+args+")}"
+                me WorldParseResult: parsed <- agent.worldManager.parse(program)
+                if(parsed.target==NULL){FAIL(parsed.error)}
+                our WorldRequest: answer <- agent.normalize(parsed.target)
+                our POV: last <- parsed.target!.pItem!.value!.items.tail!.pItem!.value!.items.tail
+                if(!answer!.complete() or last==NULL or last!.pItem!.fetchInt()!=width-1 or
+                   last!.previousNode()!.pItem!.fetchInt()!=0 or answer!.readingEquations!=width or
+                   answer!.readingEliminations>2*width or answer!.readingCoefficientVisits>20*width){
+                    FAIL("Incorrect or excessive work on anchored chain: "+answer!.error())
+                }
+                print("Connected readings ",width," order ",order," eliminations ",answer!.readingEliminations," coefficient visits ",answer!.readingCoefficientVisits,"\n")
+                agent.endWorldSessions(); modelMngr.clear()
+            }
+        }
+    }
+    void: unit_fieldHistory_temporalScaling(me string: testName) <- {
+        me List<int>: widths <- [16,32,64,128]
+        withEach width in widths{
+            me Agent: agent
+            me string: forward <- "{T {0 0}"; me string: inverse <- "{T {0 0}"
+            me string: repeated <- "{T {0 0} &{T {%? **(%prev -(%tprev@[1]))}|"
+            me string: observed <- repeated
+            withEach idx in range 1 .. width{
+                forward <+- " {"+toString(idx)+" **(%prev -(%tprev@[1]))}"
+                inverse <+- " {%? (**(%prev -(%tprev@[1]))=1)}"
+                repeated <+- " {"+toString(idx)+" _}"
+                observed <+- " {%? 1}"
+            }
+            me WorldParseResult: parsed <- agent.worldManager.parse(forward+"}")
+            if(parsed.target==NULL){FAIL(parsed.error)}
+            our WorldRequest: answer <- agent.normalize(parsed.target)
+            if(!answer!.complete() or parsed.target!.pItem!.value!.items.tail!.pItem!.value!.items.tail!.pItem!.fetchInt()!=1 or
+               answer!.correspondencePositions>5*width or answer!.framesCreated>20*width){FAIL("Forward history repeated its position walk")}
+            parsed <- agent.worldManager.parse(inverse+"}@["+toString(width)+"]@[1]")
+            if(parsed.target==NULL){FAIL(parsed.error)}
+            answer <- agent.normalize(parsed.target)
+            print("Temporal demand ",width," positions ",answer!.correspondencePositions," frames ",answer!.framesCreated," observations ",answer!.readingObservations," coefficient visits ",answer!.readingCoefficientVisits,"\n")
+            if(!answer!.complete() or parsed.target!.pItem!.fetchInt()!=width-1 or answer!.readingObservations!=width-1 or
+               answer!.correspondencePositions>12*width or answer!.framesCreated>30*width or answer!.readingFieldsInspected>4*width or
+               answer!.readingCoefficientVisits>20*width){
+                FAIL("Selected inverse reading lost or repeated its occurrence dependencies: "+answer!.error())
+            }
+            repeated <+- "}}"
+            parsed <- agent.worldManager.parse(repeated)
+            answer <- agent.normalize(parsed.target)
+            our POV: lastRecord <- parsed.target!.pItem!.value!.items.tail!.pItem!.value!.items.tail
+            print("Repeated recipe ",width," positions ",answer!.correspondencePositions," frames ",answer!.framesCreated," queue ",answer!.queueSteps,"\n")
+            if(!answer!.complete() or lastRecord!.pItem!.value!.items.tail!.pItem!.fetchInt()!=1 or
+               answer!.correspondencePositions>20*width or answer!.framesCreated>60*width or answer!.queueSteps>240*width){
+                FAIL("Repeated temporal template rescanned its history")
+            }
+            parsed <- agent.worldManager.parse(repeated+"@["+toString(width)+"]@[2]")
+            answer <- agent.normalize(parsed.target)
+            if(!answer!.complete() or parsed.target!.pItem!.fetchInt()!=1 or answer!.correspondencePositions>4*width+40 or answer!.framesCreated>70){
+                FAIL("Selected repeated template evaluated the whole history: "+answer!.error())
+            }
+            parsed <- agent.worldManager.parse(observed+"}}@["+toString(width)+"]@[1]")
+            answer <- agent.normalize(parsed.target)
+            print("Observed recipe ",width," positions ",answer!.correspondencePositions," frames ",answer!.framesCreated," observations ",answer!.readingObservations," origin checks ",answer!.readingOriginChecks,"\n")
+            if(!answer!.complete() or parsed.target!.pItem!.fetchInt()!=width-1 or answer!.readingObservations!=width-1 or
+               answer!.correspondencePositions>30*width or answer!.framesCreated>45*width or answer!.readingCoefficientVisits>40*width or
+               answer!.readingOriginChecks>8*width){
+                FAIL("Selected inverse listSpec lost or repeated its dependencies: "+answer!.error())
+            }
+            agent.endWorldSessions(); modelMngr.clear()
+        }
+    }
+    void: unit_fieldHistory_symbolicDemand(me string: testName) <- {
+        me Agent: agent
+        me WorldParseResult: parsed <- agent.worldManager.parse("{T {1 0} {3 **(%prev -(%tprev@[1]))} {6 **(%prev -(%tprev@[1]))}}")
+        cursorDemandLinkMembers(parsed.target)
+        our POV: row <- parsed.target!.pItem!.value!.items.tail
+        our POV: x <- row!.pItem!.value!.items.head
+        our POV: difference <- x!.next
+        me string: recipe <- toString(difference!.pItem)
+        our WorldRequest: answer <- agent.normalize(x)
+        if(!answer!.complete() or x!.pItem!.fetchInt()!=6 or difference!.pItem!.value!.evalMode!=emConcat or
+           toString(difference!.pItem)!=recipe or answer!.readingObservations!=0 or answer!.readingEquations!=0){
+            FAIL("Selecting a location changed its unrequested variation")
+        }
+        answer <- agent.normalize(difference)
+        if(!answer!.complete() or difference!.pItem!.fetchInt()!=3 or x!.next!==difference){FAIL("Later demand lost the variation recipe")}
+        parsed <- agent.worldManager.parse("{T {1 0} {%? (**(%prev -(%tprev@[1]))=2)} {%? (**(%prev -(%tprev@[1]))=3)}}")
+        cursorDemandLinkMembers(parsed.target)
+        row <- parsed.target!.pItem!.value!.items.tail
+        our POV: earlier <- row!.previousNode()!.pItem!.value!.items.head
+        x <- row!.pItem!.value!.items.head
+        answer <- agent.normalize(x)
+        if(!answer!.complete() or x!.pItem!.fetchInt()!=6 or earlier!.pItem!.value!.evalMode!=emUnknown){
+            FAIL("A selected inverse answer eagerly published its intermediate reading")
+        }
+        answer <- agent.normalize(earlier)
+        if(!answer!.complete() or earlier!.pItem!.fetchInt()!=3){FAIL("Later demand lost the intermediate reading")}
+        parsed <- agent.worldManager.parse("{T {1 0} {3 (**(%prev -(%tprev@[1]))=5)}}@[2]@[1]")
+        me string: before <- toString(parsed.target!.pItem)
+        answer <- agent.normalize(parsed.target)
+        if(answer!.status().outcome!=worldRejected or answer!.publications!=0 or toString(parsed.target!.pItem)!=before){
+            FAIL("A conflicting observation changed the source")
+        }
+        parsed <- agent.worldManager.parse("{#metre=_ #second=_}")
+        answer <- agent.normalize(parsed.target)
+        if(!answer!.complete()){FAIL("Nominal test declarations did not load")}
+        parsed <- agent.worldManager.parse("{T {metre:1 d:0} {second:3 d:**(%prev -(%tprev.metre))}}")
+        answer <- agent.normalize(parsed.target)
+        if(answer!.status().outcome!=worldUnsupported or answer!.publications!=0){FAIL("Subtraction discarded distinct units")}
         agent.endWorldSessions(); modelMngr.clear()
     }
     void: unit_wordArguments_alternateHistory(me string: testName) <- {

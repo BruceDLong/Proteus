@@ -4,7 +4,7 @@
 **Audience:** Codex, developing Proteus on LightHigh  
 **Purpose:** Enable ordinary models of variation, velocity, acceleration and other relationships between the fields of an evolving object.  
 **Scope:** Extend and repair the existing temporal correspondence, reference, listSpec and inference machinery. Keep the current grammar. No new calculus operators, exponentiation syntax or separate mapped-list subsystem.  
-**Status:** Development plan, not an implementation or a claim of completed verification. Observations below come from actual CLIP requests; proposed acceptance cases are explicitly distinguished from those observations.
+**Status:** Stages 1 and 2 are implemented under D138. Section 3 records the pre-change CLIP results. The Stage 3 persistence rule in §6.1 awaits agreement.
 
 ## 1. The design decision
 
@@ -27,6 +27,8 @@ second variation c:   -         -         1         1         1
 The horizontal correspondence in each row is through the same persistent field of the same evolving subject. The vertical correspondence is through the containing state and its temporal support. The `-` entries here mean that no backward difference is defined from the represented history at that boundary. They are not Proteus syntax, zeros, or independently supplied numerical values.
 
 Each field's history should be a view of its corresponding occurrences, not a second independently populated list. Constraints on these views must be able to constrain the original occurrences.
+
+The requested answer determines how far to evaluate. A co-temporal list that is inferable from another history may remain a symbolic relationship. Reading one location can use the differences and anchors needed to prove it without filling every other derived field. Asking for all differences demands those readings. A constraint on a derived field still applies when it bears on the answer or would contradict a supplied observation. A symbolic result must retain the relationship and its occurrence context for later demand. An unrelated open field alone does not make an established selected reading partial.
 
 For this first increment, use ordinary discrete, ordered T-lists with a fixed, proved field layout. A field may eventually have a finer-grained T-list than its containing object; the design must not preclude that. General multiresolution alignment is outside the initial implementation.
 
@@ -216,6 +218,8 @@ Observed: `partial`, diagnostic `Correspondence predicate comparison`. Do not in
 
 **Acceptance:** §3.2's cases, or a valid equivalent after documented diagnosis, return the required values. Add named-field backward and forward neighbor tests, a nested S-part case, an ordinary arithmetic control, and conflict tests. Confirm that equal values in different parts do not imply identity, and that unrelated objects cannot share temporal navigation.
 
+Run the same `d:%tprev.d` model both as a whole record history and with `@[3].d`. On the November 30 build the former already yields 2 and the latter is unsupported. Isolate the selected acquisition from numeric composition.
+
 ## 5. Stage 2 — ListSpec context, temporal retention and inverse propagation
 
 **Objective:** A field relationship described once by a repeated listSpec holds at every covered temporal occurrence, and facts established through it propagate to the appropriate earlier and later states.
@@ -235,6 +239,8 @@ Observed: `partial`, diagnostic `Correspondence predicate comparison`. Do not in
 4. A non-unit rational difference stays exact. An underdetermined relationship stays partial, and an inconsistent relationship rejects without leaking partial edits to an unrelated request.
 5. Compare full-history and targeted-field requests. Repeated selection of the same checked occurrence retains its facts and identity.
 6. Keep existing temporal retention, explicit independence, conflict rejection, and fixed-length alternate-history tests working.
+7. Request one answer with an unrelated co-history left symbolic. Check that later explicit demand obtains the missing readings. Include a conflicting observation on a relationship required for the first answer. Check actual source writes and allocations as well as the answer.
+8. Measure a connected chain of unit differences at 16, 32, 64 and 128 readings, with its rows in both orders and with an interior anchor. Check the answers, row eliminations and coefficient visits. At local revision `fff52579` a chain anchored at its start took 69, 218, 966 and 3,992 eliminations in one order and 15, 31, 63 and 127 in the other. The existing independent-call test exercises a different shape. Bound the work on this fixed-width family and retain exact rational and domain checks. Avoid rerunning settlement over the whole request after each deduction.
 
 ## 6. Stage 3 — Project histories of persistent fields
 
@@ -247,6 +253,17 @@ Use existing grammar and occurrence navigation wherever possible. The design goa
 A desirable model-level spelling might look like `thing.location^T` when `thing.location` denotes the *enduring field*, not a particular field-state, or an ordinary named projection such as `location-history(history)` where the definition can express the proved correspondence. These are illustrative API goals, not verified runtime spellings. Existing `^T` on a selected S-state or field-state must continue to mean its represented support, and existing `.word` descriptive selection must retain its established behavior. An external-property path (`^word`) may be useful as a model-defined name for a history, but must not become an implicit magic mapping or equate the property with its bearer.
 
 Codex should inspect the existing providers and terminology, choose a route already supported or naturally expressible under the agreed semantics, and document it with examples. If there is no coherent existing route to name the persistent field or expose its lifetime, propose the smallest alternatives for discussion before changing grammar, established navigation semantics, or adding reserved words. The first two stages need not wait for that decision. No new punctuation is authorized by this document.
+
+Pause before implementing Stage 3. Agree with Bruce on one executable positive model proving persistence and a negative model with identical observed readings that lacks that evidence. Decide how a source-record relationship and a projected-history listSpec bind their respective neighbors, which model occurrence owns a projected constraint after the creating request is released, and how a later conflicting source write is checked. Test that conflict in a fresh request and verify zero publications. Treat sparse reads and sparse writes as separate cases.
+
+Candidate for that decision: within one represented subject history, a required, unique scalar slot in an explicit state listSpec could establish the same *role* at successive supports. The following two inputs already normalize to the same readings. Only the first supplies the proposed evidence.
+
+```proteus
+{T {x:_ d:_}| {x:1 d:0} {x:3 d:2}}
+{T {x:1 d:0} {x:3 d:2}}
+```
+
+Each line is a separate model. CLIP prints the same closed history for both. Stage 3 would have to retain or recover the first model’s checked role obligation after normalization and request release. Reparsing the plain printed observations alone supplies no such evidence. A named state shape also works in the current normalizer: define `#sample={x:_ d:_}` and use `{T sample| {x:1 d:0} {x:3 d:2}}`. The related open outer model `#track={T {x:_ d:_}| ...}` applied to a closed literal currently needs an occurrence-width proof. Use the inline or named state shape as the positive test. Even if this rule is adopted, the enduring role “current driver” would not establish that the same person fills it at different times. Optional slots, replacements, ambiguous matches and independently rooted field histories need further evidence. This candidate awaits a decision.
 
 ### 6.2 Representation and requirements
 
@@ -280,6 +297,7 @@ Test also:
 - Two independent things with equal histories and identical field names have distinct field histories. Constraints applied to one do not alter the other.
 - A missing/optional role, uncertain persistence, a nested independent T-list, a same-named unrelated part and an incomplete/open source must not cause speculative alignment.
 - Embedded spans, full requests and selected-member requests must use the same correspondence evidence. Test bounded sparse history access and demand the selected field without gratuitously normalizing unrelated fields or the entire suffix.
+- For a whole projection retain the source cursor across members. On the same baseline, selecting each index afresh took 152, 560, 2,144 and 8,384 position visits at lengths 16, 32, 64 and 128. Check linear visits at fixed record width and nesting depth, then vary record width separately. Measure count-only, single-member and whole-history demand separately, including wrappers allocated, positions inspected and any genuine predecessor dependencies. A count-only request with an established extent needs no member wrappers.
 
 ## 7. Stage 4 — ListSpecs on alternate field histories and coupled inference
 
@@ -320,6 +338,8 @@ c:                   -         -         1         1         1
 ```
 
 The x and d fields should remain inspectable in the original S-states as well as through their projected histories. The valid d and c spans, when viewed separately, have the readings `{T 2 3 4 5}` and `{T 1 1 1}`. Their corresponding positions and supports must still be tied to the containing history. A shortened valid-difference view need not be equated with the whole field lifetime.
+
+The table gives answers to explicit demands. Separately request a single location and verify that the engine can preserve the remaining co-histories symbolically. Then request a valid difference span and check its readings and provenance. The table does not require eager publication of every inferred field.
 
 Do not implement this as an explicit five-element arithmetic special case or supply the answer through a separately authored recurrence. Use the same repeated field relationship for all applicable states; the second-variation listSpec and supplied anchors are the independent information.
 
@@ -394,7 +414,7 @@ Inspect these in the current checkout rather than assuming line numbers or class
 - `WorldTemporalProduction.dog`: counted/open history generation, demand and predecessor acquisition.
 - `WorldRecurrenceProjection.dog`: existing specialized projection route; preserve its scope and avoid using it as an artificial general field-history implementation.
 - `infonList.dog`, `Proteus.Lib.dog`: POV/view maps, reference aliases, occurrence/identity registry, repetition and temporal support records.
-- `Tests/temporalViewTests.tst`, `Tests/embeddedNeighbourTests.tst`, `Tests/wordArgumentTests.tst`, `Tests/linearReadingTests.tst`, `Tests/orderedJoinTests.tst`, `Tests/rationalScaleTests.tst`, and existing temporal/record/retention native tests and recently added inference regressions.
+- `Tests/temporalViewTests.tst`, `Tests/embeddedNeighbourTests.tst`, `Tests/wordArgumentTests.tst`, `Tests/linearReadingTests.tst`, `Tests/orderedJoinTests.tst`, `Tests/rationalScaleTests.tst`, and existing compiled CodeDog tests of temporal records and retention and recently added inference regressions.
 
 Design references:
 
@@ -406,7 +426,7 @@ Design references:
 
 Use the existing occurrence, view, correspondence and dependency machinery. Keep evidence for why a field persists and why its projected position corresponds to a particular source occurrence. Do not add a new independent graph of copied field values. The details of the algorithm are left to Codex.
 
-Correctness and bounded work matter more than making a particular printed representation shorter. Preserve lazy selection, existing streaming/waiting/cancellation behavior and transactional publication. Add instrumentation or native assertions where needed to check actual identity, support, binding environment and dependency behavior beyond CLIP's textual output.
+Preserve lazy selection, existing streaming/waiting/cancellation behavior and transactional publication. Use ordinary CodeDog assertions and work counters to check identity, support, binding environment and dependency behavior beyond CLIP's textual output.
 
 A known fixed layout should permit targeted projection with work related to the demanded members and the proof of their correspondence, not automatically to the entire logical history. For large or open histories, do not promise direct evaluation when the source's own model needs preceding evidence. General closed-form recurrence acceleration and efficient global linear solving on arbitrarily large histories are separate optimization tasks. Avoid introducing quadratic rescans when an existing sparse or incremental mechanism suffices; report measured costs rather than claiming unverified asymptotic improvements.
 
@@ -418,11 +438,27 @@ Proceed in separable increments:
 
 1. Reproduce the baseline; repair named temporal field navigation and arithmetic.
 2. Repair listSpec instantiation/acquisition and inverse propagation through successive fields.
-3. Establish persistent field-history correspondence and document its access route; stop for a design decision if an existing route cannot express the agreed semantics.
+3. Agree on the positive and negative persistence cases in §6.1 before implementing field-history projection. Then establish the correspondence and document its access route.
 4. Demonstrate listSpecs on field histories constraining the original model in both directions, with the acceptance cases above.
 
 A successful implementation should let the physical modeling work continue without having to design exponential lists or a new mapped-list syntax first. These other ideas remain available for later singlet-theory work.
 
-For each increment, report the exact revision, source and fixture changes, the original and new CLIP results/diagnostics, native identity/support verification, relevant regression outcomes, and remaining partial/unsupported cases. Record any new design decisions and reconcile the language reference with the verified behavior. Preserve unrelated work and pre-existing failures rather than silently rewriting old expectations. Regenerate/build and restart CLIP only through the normal approved development workflow after the checks succeed. Provide a small executable Proteus demonstration using the final field-history access form so we can reproduce the end-to-end experiment from ChatGPT.
+For each increment, report the exact revision, source and fixture changes, the original and new CLIP results/diagnostics, compiled CodeDog checks of occurrence identity and support, relevant regression outcomes, and remaining partial/unsupported cases. Record any new design decisions and reconcile the language reference with the verified behavior. Preserve unrelated work and pre-existing failures rather than silently rewriting old expectations. Regenerate/build and restart CLIP only through the normal approved development workflow after the checks succeed. Provide a small executable Proteus demonstration using the final field-history access form so we can reproduce the end-to-end experiment from ChatGPT.
 
-The present plan does not claim that the selected access form or all field-history operations already work, and makes no engine changes itself.
+### Stages 1 and 2 verification
+
+The [field-history fixtures](../../Tests/fieldHistoryTests.tst) exercise whole and selected reads, forward and backward navigation, the repeated listSpec, exact fractional inverse inference, free operands and conflicting observations. The compiled `unit/fieldHistory` cases check source occurrences across successive requests and count work. The 29 fixtures, three compiled field-history checks and 38 existing alternate-history cases passed. The complete suite reported one failure in 1,144 tests, the existing `merge/dots/align4b` open-span alignment case.
+
+| Represented readings | 16 | 32 | 64 | 128 |
+| --- | ---: | ---: | ---: | ---: |
+| Connected chain, interior anchor, eliminations in either row order | 15 | 31 | 63 | 127 |
+| Same chain, coefficient visits in either order | 202 | 410 | 826 | 1,658 |
+| Selected inverse, observed repeated recipe, witness comparisons before indexing | 240 | 992 | 4,032 | 16,256 |
+| Same request, witness comparisons with the ordinary parent occurrence indexed | 31 | 63 | 127 | 255 |
+| Whole two-field repeated listSpec, correspondence positions | 62 | 126 | 254 | 510 |
+| Last repeated field alone, correspondence positions | 40 | 56 | 88 | 152 |
+| Last repeated field alone, frames | 19 | 19 | 19 | 19 |
+
+On this fixed-width family the last selection still walks to the requested record by ordinal. The number of evaluation frames stays constant. Repeating that ordinal walk separately for every field-history member would sum the prefixes and turn quadratic. Section 6.3 requires a retained cursor and a separate scaling test for Stage 3. Arbitrary affine systems can still create dense rows during elimination. These counts measure work on the specified families and exclude the bit cost of exact rational arithmetic.
+
+The rebuilt CLIP service (WorldManager 0.8, CLIP 0.9, December 1 at 14:48:57) returned the expected outcomes on 14 standalone probes. The named backward difference produced 2 and 3, and the selected named predecessor returned `d:2`. The repeated listSpec produced 2, 3 and 4, and a conflicting zero rejected with `Incompatible scalar values`. Both explicit and repeated observed differences determined the requested last location as 6. The earlier location selected before its anchor returned 1. A free requested location remained partial, whereas a known location with feasible free siblings returned 3. The D117 control still returned `{T x:3}`.

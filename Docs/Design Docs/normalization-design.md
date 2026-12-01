@@ -2266,3 +2266,22 @@ source readings 3 and 10 at positions 2 and 4 and the second-history listSpec
 `{T 1 | _ _ _}` determine all five source readings as `{T 1 3 6 10 15}`.
 A single source anchor leaves the initial first difference free. A different
 sample duration requires a scale supplied by the model.
+
+## Field relationships in represented temporal records (D138)
+
+A contextual recipe over a fixed ordered record reads its structural neighbours
+in that actual record. Its temporal references navigate the enclosing represented
+history. For example, `{T {1 0} &{T {%? **(%prev -(%tprev@[1]))}| {3 _} {6 _} {10 _}}}`
+has differences 2, 3 and 4. The second field of the last record can be requested
+on its own. An explicit zero at a covered position conflicts with the recipe.
+
+A selected reading may use evidence from other fields without materializing their
+histories. In the supported fixed ordered records, an asserted numeric equality can
+refer directly to an adjacent structural field or a fixed positive index in an
+adjacent represented state. These observations participate in exact affine
+settlement for the requested field. Free readings stay symbolic and contradictory
+observations reject before publication. Later requests can evaluate a retained
+expression in its original occurrence. Asking for all numeric readings demands
+each applicable field. Obtaining a reference or a known extent can leave the
+contents symbolic. Projecting the entire lifetime of a field still requires a
+separate persistence decision.

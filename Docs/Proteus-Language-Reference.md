@@ -778,6 +778,15 @@ The current engine acquires a state's supplied constraints, definitions and appl
 
 Independence on a field leaves siblings' retention available. Independence at a compound scope withholds predecessor retention for that value; it is not a reset to zero or an instruction to choose different facts. An ordinary `_` does not request independence. Once a previous value has become unknown, later retention cannot invent the value that preceded that unknown.
 
+An ordered record can relate a field to the same or a neighbouring state.
+In `{T {1 0} &{T {%? **(%prev -(%tprev@[1]))}| {3 _} {6 _} {10 _}}}`,
+`%prev` reads the location in the current record and `%tprev@[1]` reads
+the preceding location. The successive differences are 2, 3 and 4. Appending
+`@[4]@[2]` asks for 4 alone. An explicitly observed difference can also
+determine a location. For example,
+`{T {1 0} {%? (**(%prev -(%tprev@[1]))=2)} {%? (**(%prev -(%tprev@[1]))=3)}}@[3]@[1]`
+gives 6. Other inferable fields may retain their expressions until requested.
+
 **Design discrepancy to retain.** D062 proposed treating preservation as a required identity even when a later description supplies a conflicting known value. D063 recorded that proposal's reference-status issue. The later implemented retention path and D105 tests permit supplied changes while retaining unspecified parts, as above. The earlier strict-preservation proposal is not the current engine rule; reconciling the intended contract and historical wording is Appendix A22. Ordinary explicit identities and retained list specifications still reject incompatible facts under R07.
 
 ### State and history views

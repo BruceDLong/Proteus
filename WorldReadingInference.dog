@@ -10,14 +10,58 @@ struct WorldReadingOrigin {
     our WorldFrame: source
     our WorldSummand: symbol
 }
-struct WorldReadingOrigins {me List<our WorldReadingOrigin>: values}
+struct WorldReadingBucket {me List<our WorldReadingOrigin>: values}
+struct WorldReadingOrigins {
+    me WorldReadingBucket: all
+    me Map<their POV,our WorldReadingBucket>: parents
+    me bool: ordinaryParents <- true
+    our WorldReadingBucket: forParent(their POV: parent) <- {
+        if(!parents.containsKey(parent)){our WorldReadingBucket:: bucket; parents.insert(parent,bucket)}
+        return(parents.at(parent))
+    }
+}
+struct WorldReadingIncidence {
+    me List<int64>: rows
+    me bool: determined <- false
+}
+struct WorldReadingFields {me List<our POV>: fields}
+struct WorldReadingUses {
+    me Map<int64,our WorldReadingFields>: slots
+    void: add(me int64: slot, our POV: field) <- {
+        if(!slots.containsKey(slot)){our WorldReadingFields:: users; slots.insert(slot,users)}
+        slots.at(slot)!.fields.append(field)
+    }
+}
+struct WorldReadingRecord {
+    our WorldPosition: at
+    me Map<our POV,int64>: slots
+    me WorldReadingUses: local
+    me WorldReadingUses: previous
+    me WorldReadingUses: following
+    me Set<our POV>: queued
+}
+struct WorldReadingDemand {
+    me Map<our POV,our WorldReadingRecord>: records
+    our WorldReadingProof: answerProof
+    our WorldSummand: requested
+    our WorldFrame: active
+    me List<our WorldPosition>: observations
+    me Set<our WorldSummand>: inspected
+    our WorldReadingSystem: evidence
+    me int64: nextEquation <- 0
+}
 struct WorldRequest {
     me Map<our POV, our WorldReadingOrigins>: readingOrigins
-    me Map<our WorldSummand, our WorldReadingOrigin>: readingDestinations
+    me Map<our WorldSummand, our WorldReadingOrigin>: readingOperands
+    our WorldReadingDemand: readingDemand
+    me uint64: readingFieldsInspected <- 0
+    me uint64: readingOriginChecks <- 0
+    me uint64: readingObservations <- 0
     our WorldReadingSystem: readingSystem
     me bool: hasReadingEquations <- false
     me uint64: readingEquations <- 0
     me uint64: readingEliminations <- 0
+    me uint64: readingCoefficientVisits <- 0
 }
 struct WorldFrame {me bool: inferredReading <- false}
 struct WorldScalar {
@@ -41,9 +85,11 @@ struct WorldReadingSystem {
     me Set<our WorldReadingProof>: visited
     me List<our WorldReadingProof>: proofs
     me Set<our WorldReadingProof>: openProofs
+    me bool: selectedFeasible <- false
     me List<our WorldLinearSum>: equations
     me string: error
     me uint64: eliminations <- 0
+    me uint64: coefficientVisits <- 0
     void: collect(our WorldReadingProof: proof) <- {
         if(proof==NULL){return()}
         me List<our WorldReadingProof>: pending; pending.append(proof)
@@ -60,12 +106,58 @@ struct WorldReadingSystem {
             }
         }
     }
+    // Rows with one undetermined column can introduce a solved pivot directly.
+    // Order their incident rows first, including when the anchor is interior.
+    // The residual system and all consistency checks still use exact elimination.
+    void: orderAnchoredRows() <- {
+        me Map<our WorldSummand, our WorldReadingIncidence>: incident
+        me List<int64>: remaining
+        me List<int64>: ready
+        withEach row in equations{
+            me int64: index <- remaining.size()
+            remaining.append(row!.terms.size())
+            if(row!.terms.size()==1){ready.append(index)}
+        }
+        if(ready.isEmpty()){return()}
+        me int64: index <- 0
+        withEach row in equations{
+            withEach term in row!.terms{
+                if(!incident.containsKey(term!.symbol)){our WorldReadingIncidence:: entry; incident.insert(term!.symbol,entry)}
+                incident.at(term!.symbol)!.rows.append(index)
+            }
+            coefficientVisits <+- row!.terms.size(); index <+- 1
+        }
+        me List<our WorldLinearSum>: sorted
+        while(!ready.isEmpty()){
+            me int64: next <- ready.popLast()
+            our WorldLinearSum: row <- equations[next]
+            remaining[next] <- -1; sorted.append(row)
+            withEach term in row!.terms{
+                coefficientVisits <+- 1
+                our WorldReadingIncidence: column <- incident.at(term!.symbol)
+                if(column!.determined){continue()}
+                column!.determined <- true
+                withEach user in column!.rows{
+                    coefficientVisits <+- 1
+                    if(remaining[user]<=0){continue()}
+                    remaining[user] <-- 1
+                    if(remaining[user]==1){ready.append(user)}
+                }
+            }
+        }
+        withEach idx in range 0 .. equations.size(){
+            if(remaining[idx]>=0){sorted.append(equations[idx])}
+        }
+        equations <- sorted
+    }
     // Each pivot row contains only free columns and its own unit pivot.
     // Eliminate against rows incident on a participating symbol.
     me bool: solve() <- {
+        orderAnchoredRows()
         me Map<our WorldSummand, our WorldReadingRows>: incident
         withEach equation in equations{
             our WorldLinearSum:: row; row!.addSum(equation,FlexNum("1"))
+            coefficientVisits <+- 2*equation!.terms.size()
             withEach term in equation!.terms{
                 if(!domains.containsKey(term!.symbol)){
                     our WorldSumTerm:: domain; domain! <- term!; domains.insert(term!.symbol,domain)
@@ -74,7 +166,10 @@ struct WorldReadingSystem {
                     domain!.constrain(term!.bounds,term!.stride,term!.positive)
                     if(domain!.empty()){error <- "Empty numeric operand domain"; return(false)}
                 }
-                if(pivots.containsKey(term!.symbol)){row!.addSum(pivots.at(term!.symbol),-term!.coefficient); eliminations <+- 1}
+                if(pivots.containsKey(term!.symbol)){
+                    our WorldLinearSum: prior <- pivots.at(term!.symbol)
+                    row!.addSum(prior,-term!.coefficient); coefficientVisits <+- prior!.terms.size(); eliminations <+- 1
+                }
             }
             if(row!.terms.isEmpty()){
                 if(row!.constant!=0){error <- "Inconsistent linear reading constraints"; return(false)}
@@ -85,10 +180,12 @@ struct WorldReadingSystem {
             withEach term in row!.terms{pivot <- term!.symbol; divisor <- term!.coefficient; break()}
             if(divisor==0){error <- "Empty numeric operand domain"; return(false)}
             our WorldLinearSum:: normalized; normalized!.addSum(row,FlexNum("1")/divisor)
+            coefficientVisits <+- 2*row!.terms.size()
             if(incident.containsKey(pivot)){
                 withEach previous in incident.at(pivot)!.rows{
                     me FlexNum: factor <- previous!.terms.at(pivot)!.coefficient
                     previous!.addSum(normalized,-factor); eliminations <+- 1
+                    coefficientVisits <+- 2*normalized!.terms.size()
                     withEach term in normalized!.terms{
                         if(term!.symbol===pivot){continue()}
                         if(!incident.containsKey(term!.symbol)){our WorldReadingRows:: users; incident.insert(term!.symbol,users)}
@@ -187,7 +284,24 @@ struct WorldPOVGraph {
         if(system!.equations.isEmpty()){return(true)}
         request!.readingEquations <- system!.equations.size()
         me bool: feasible <- system!.solve(); request!.readingEliminations <- system!.eliminations
+        request!.readingCoefficientVisits <- system!.coefficientVisits
         if(!feasible){request!.outcome <- worldRejected; request!.detail <- system!.error; return(false)}
+        if(request!.readingObservations>0 and !system!.openProofs.isEmpty() and
+           !system!.openProofs.contains(request!.readingDemand!.answerProof)){
+            // Consistent affine rows over unrestricted rationals have a solution
+            // for every choice of free columns. An open domain/lattice check or
+            // an unresolved required edit still needs its ordinary proof.
+            system!.selectedFeasible <- true
+            withEach domain in system!.domains{
+                if(!system!.values.containsKey(domain!.symbol) and (domain!.bounds.bounded or domain!.positive or domain!.stride>0)){
+                    system!.selectedFeasible <- false; break()
+                }
+            }
+            withEach update in request!.edits{
+                if(system!.openProofs.contains(update!.facts.readingProof)){system!.selectedFeasible <- false; break()}
+            }
+            if(system!.selectedFeasible){request!.root!.facts.readingProof <- request!.readingDemand!.answerProof}
+        }
         request!.readingSystem <- system
         return(true)
     }
@@ -197,26 +311,49 @@ struct WorldPOVGraph {
         our WorldReadingProof:: proof; proof!.left <- left; proof!.right <- right; return(proof)
     }
     our WorldSummand: occurrenceReading(our WorldRequest: request, our WorldFrame: frame) <- {
+        // A private snapshot of an acquired scalar has the original witness.
+        // A read of the snapshot must not register a new writable operand.
+        if(request!.checkedViewFacts.containsKey(frame!.node!.pItem)){
+            our WorldFrame: checked <- request!.checkedViewFacts.at(frame!.node!.pItem)
+            if(checked!.facts.readingSource!=NULL){return(checked!.facts.readingSource)}
+        }
         our WorldPosition: at <- frame!.navigation
         if(at==NULL){at <- position(frame!.node); at!.parameters <- frame!.lexicalParameters}
         else if(at!.node!==frame!.node){at <- position(frame!.node,at)}
         our POV: key <- at!.node
         if(!request!.readingOrigins.containsKey(key)){our WorldReadingOrigins:: entries; request!.readingOrigins.insert(key,entries)}
         our WorldReadingOrigins: entries <- request!.readingOrigins.at(key)
+        // For ordinary positions samePosition requires equal parent occurrences.
+        // Use that necessary condition to partition hot template slots. A
+        // generated address or a virtual support can compare across distinct
+        // physical parents, so those buckets keep the full identity comparison.
+        our WorldPosition: parent <- at!.parent
+        if(parent==NULL or parent!.occurrence==NULL or at!.unitWindow!=NULL or at!.temporalSpan or at!.generatedAddress!=NULL or
+           parent!.unitWindow!=NULL or parent!.temporalSpan or parent!.generatedAddress!=NULL){entries!.ordinaryParents <- false}
+        their WorldReadingBucket: search <- entries!.all
+        if(entries!.ordinaryParents and entries!.all.values.size()>=2){
+            if(entries!.parents.isEmpty()){
+                withEach prior in entries!.all.values{entries!.forParent(prior!.position!.parent!.occurrence)!.values.append(prior)}
+            }
+            search <- entries!.forParent(parent!.occurrence)
+        }
         our WorldReadingOrigin: origin
-        withEach candidate in entries!.values{
+        withEach candidate in search!.values{
+            request!.readingOriginChecks <+- 1
             if(sameProofPosition(candidate!.position,at)){origin <- candidate; break()}
         }
         if(origin==NULL){
             Allocate(origin); origin!.position <- at; Allocate(origin!.symbol); origin!.symbol!.readingOrigin <- true
-            entries!.values.append(origin)
+            entries!.all.values.append(origin)
+            if(entries!.ordinaryParents and !entries!.parents.isEmpty()){search!.values.append(origin)}
+            request!.readingOperands.insert(origin!.symbol,origin)
         }
         // Only directly represented, mutable caller operands can receive a
         // durable reading. Borrowed template members stay private to the call.
         if(origin!.source==NULL and at!.writable and frame!.lexicalParameters==NULL and !frame!.constraintSource and !frame!.predicateOnly and
            !frame!.templateContext and frame!.node!.pItem!.wrkList.isEmpty() and
            (frame!.expressionParent!=NULL or (frame!.context!=NULL and frame!.context!.node===frame!.node))){
-            origin!.position <- at; origin!.source <- frame; request!.readingDestinations.insert(origin!.symbol,origin)
+            origin!.position <- at; origin!.source <- frame
         }
         return(origin!.symbol)
     }
@@ -254,11 +391,163 @@ struct WorldPOVGraph {
 }
 
 struct WorldManager {
+    // Only an asserted observation can add a premise to an adjacent reading.
+    // Ordinary computed siblings remain recipes until someone asks for them.
+    void: indexReadingObservation(our WorldReadingRecord: record, our POV: field, me int64: slot,
+                                  our infonView: item, me bool: observation <- false) <- {
+        me Set<our infonView>: seen
+        while(item!=NULL and item!.streamState==parseDone and item!.wrkList.isEmpty() and item!.value!.evalMode==emGroup and
+              !item!.invertMatch and !item!.value!.inverted and item!.value!.items.head!=NULL and
+              !item!.value!.items.head!.isSubItm and item!.value!.items.head!.next==NULL){
+            if(seen.contains(item)){return()}
+            seen.insert(item)
+            item <- item!.value!.items.head!.pItem
+        }
+        if(item==NULL or item!.streamState!=parseDone or item!.invertMatch or !item!.value!.isExpression()){return()}
+        withEach edge in item!.wrkList{
+            if(edge!=NULL and edge!.pItem!=NULL and !edge!.forceID and !edge!.looseType() and !edge!.looseSize() and !edge!.pItem!.invertMatch and
+               edge!.pItem!.value!.overlayType==NUM and edge!.pItem!.value!.evalMode==emLiteral){observation <- true; break()}
+        }
+        if(!observation){return()}
+        me List<our infonView>: pending; pending.append(item)
+        while(!pending.isEmpty()){
+            our infonView: operand <- pending.popLast()
+            if(operand==NULL or operand!.streamState!=parseDone or seen.contains(operand)){continue()}
+            seen.insert(operand)
+            if(operand!.viewMode==vmCursor and operand!.parts.isEmpty()){
+                if(operand!.partRef==NULL){
+                    if(operand!.cursorMode==cmPrev){record!.local.add(slot-1,field)}
+                    if(operand!.cursorMode==cmNext){record!.local.add(slot+1,field)}
+                }else if((operand!.cursorMode==cmTPrev or operand!.cursorMode==cmTNext) and graph.ruleIndexPart(operand!.partRef) and
+                         (operand!.partRef!.continuation==NULL or operand!.partRef!.continuation!.partRef==NULL)){
+                    our infonView: ordinal <- operand!.partRef!.path
+                    if(graph.ruleScalar(ordinal) and ordinal!.value!.evalMode==emLiteral and ordinal!.value!.sizeMode==fromCount and
+                       ordinal!.infSize!.evalMode==emUnknown and ordinal!.value!.num>=1 and ordinal!.value!.num<=9223372036854775807 and
+                       ordinal!.value!.num.getDenominator()==1){
+                        me int64: index <- ordinal!.value!.num.getNumerator().convertToIntVal()
+                        if(operand!.cursorMode==cmTPrev){record!.previous.add(index,field)}else{record!.following.add(index,field)}
+                    }
+                }
+            }else if(operand!.value!.isExpression()){
+                our POV: child <- operand!.value!.items.head
+                while(child!=NULL){
+                    if(!child!.isSubItm){pending.append(child!.pItem)}
+                    child <- child!.next
+                }
+            }
+        }
+    }
+    // Index the syntax of a represented state once per qualified occurrence.
+    // Evaluating an indexed observation still uses normal cursor and model rules.
+    our WorldReadingRecord: readingRecord(our WorldRequest: request, our WorldPosition: at) <- {
+        if(at==NULL or at!.embedded or at!.tail or at!.node!==at!.owner or at!.node!.pItem!.value!.timelike){return(NULL)}
+        our WorldReadingDemand: demand <- request!.readingDemand
+        if(demand!.records.containsKey(at!.node)){
+            our WorldReadingRecord: known <- demand!.records.at(at!.node)
+            if(graph.sameProofPosition(known!.at,at)){return(known)}
+        }
+        if(!graph.stableOrderedLayout(request,at!.node!.pItem)){return(NULL)}
+        our WorldReadingRecord:: record; record!.at <- at
+        our POV: field <- at!.node!.pItem!.value!.items.head
+        our POV: templateField
+        if(at!.parent!=NULL){
+            our infonView: recipe <- at!.parent!.node!.pItem!.value!.listSpec
+            if(recipe!=NULL and graph.stableOrderedLayout(request,recipe) and recipe!.infSize!.num==at!.node!.pItem!.infSize!.num){
+                templateField <- recipe!.value!.items.head
+            }
+        }
+        me int64: slot <- 1
+        while(field!=NULL){
+            request!.readingFieldsInspected <+- 1
+            record!.slots.insert(field,slot); indexReadingObservation(record,field,slot,field!.pItem)
+            if(templateField!=NULL){
+                // A supplied reading also observes the required expression
+                // assigned to this actual slot by the containing listSpec.
+                if(graph.ruleScalar(field!.pItem) and field!.pItem!.value!.evalMode==emLiteral){
+                    indexReadingObservation(record,field,slot,templateField!.pItem,true)
+                }
+                templateField <- templateField!.next
+            }
+            field <- field!.next; slot <+- 1
+        }
+        if(demand!.records.containsKey(at!.node)){demand!.records.at(at!.node) <- record}
+        else{demand!.records.insert(at!.node,record)}
+        return(record)
+    }
+    void: queueReadingUses(our WorldRequest: request, our WorldReadingRecord: record, their WorldReadingUses: uses, me int64: slot) <- {
+        if(!uses!.slots.containsKey(slot)){return()}
+        withEach field in uses!.slots.at(slot)!.fields{
+            if(record!.queued.contains(field)){continue()}
+            record!.queued.insert(field); request!.readingDemand!.observations.append(graph.position(field,record!.at))
+        }
+    }
+    void: findReadingObservations(our WorldRequest: request, our WorldPosition: at) <- {
+        if(at==NULL or at!.parent==NULL or at!.parent!.parent==NULL or at!.embedded or at!.tail or at!.node!==at!.owner or
+           !at!.parent!.parent!.node!.pItem!.value!.timelike or at!.parent!.parent!.node!.pItem!.orderMode==uUnordered){return()}
+        our WorldReadingRecord: current <- readingRecord(request,at!.parent)
+        if(current==NULL or !current!.slots.containsKey(at!.node)){return()}
+        me int64: slot <- current!.slots.at(at!.node)
+        queueReadingUses(request,current,current!.local,slot)
+        our WorldReadingRecord: before <- readingRecord(request,graph.siblingPosition(at!.parent,true))
+        if(before!=NULL){queueReadingUses(request,before,before!.following,slot)}
+        our WorldReadingRecord: after <- readingRecord(request,graph.siblingPosition(at!.parent,false))
+        if(after!=NULL){queueReadingUses(request,after,after!.previous,slot)}
+    }
+    // Follow the witnesses actually used by required observations. Each new
+    // observation is ordinary queued work; all accepted rows settle together.
+    me bool: requestReadingObservation(our WorldRequest: request) <- {
+        our WorldFrame: root <- request!.root
+        if(root!.referenceOnly or root!.headerOnly or root!.facts.outcome!=worldReady or
+           root!.facts.negative or root!.facts.overlay==LST or
+           (root!.facts.overlay!=NUM and root!.facts.readingSource==NULL)){return(false)}
+        our WorldReadingDemand: demand <- request!.readingDemand
+        if(demand==NULL){
+            our WorldPosition: selected <- root!.navigation
+            if(root!.correspondenceResult!=NULL){selected <- root!.correspondenceResult!.position}
+            if(selected==NULL or selected!.parent==NULL or selected!.parent!.parent==NULL){return(false)}
+            Allocate(demand); request!.readingDemand <- demand
+            demand!.answerProof <- root!.facts.readingProof
+            demand!.requested <- root!.facts.readingSource
+            if(demand!.requested!=NULL){demand!.inspected.insert(demand!.requested)}
+            findReadingObservations(request,selected)
+        }
+        while(true){
+            if(demand!.active!=NULL){
+                if(demand!.active!.facts.outcome!=worldReady){
+                    root!.facts <- demand!.active!.facts; return(false)
+                }
+                our WorldReadingProof: proof <- demand!.active!.facts.readingProof
+                root!.facts.readingProof <- graph.joinReadingProof(root!.facts.readingProof,proof)
+                if(proof!=NULL){
+                    if(demand!.evidence==NULL){Allocate(demand!.evidence)}
+                    demand!.evidence!.collect(proof)
+                    while(demand!.nextEquation<demand!.evidence!.equations.size()){
+                        our WorldLinearSum: row <- demand!.evidence!.equations[demand!.nextEquation]; demand!.nextEquation <+- 1
+                        withEach term in row!.terms{
+                            if(demand!.inspected.contains(term!.symbol) or !request!.readingOperands.containsKey(term!.symbol)){continue()}
+                            demand!.inspected.insert(term!.symbol)
+                            findReadingObservations(request,request!.readingOperands.at(term!.symbol)!.position)
+                        }
+                    }
+                }
+                demand!.active <- NULL
+            }
+            if(demand!.observations.isEmpty()){return(false)}
+            our WorldPosition: next <- demand!.observations.popLast()
+            demand!.active <- makeFrame(request,next!.node,next); request!.readingObservations <+- 1
+            if(!demand!.active!.finished){request!.ready.append(demand!.active); return(true)}
+        }
+        return(false)
+    }
     void: stageSolvedReadings(our WorldRequest: request) <- {
         if(request!.readingSystem==NULL){return()}
         withEach symbol in request!.readingSystem!.determined{
-            if(!request!.readingDestinations.containsKey(symbol)){continue()}
-            our WorldReadingOrigin: origin <- request!.readingDestinations.at(symbol)
+            // Related observations were consulted for a single selected answer.
+            // Their other unknowns retain the model recipes for a later demand.
+            if(request!.readingObservations>0 and symbol!==request!.readingDemand!.requested){continue()}
+            if(!request!.readingOperands.containsKey(symbol)){continue()}
+            our WorldReadingOrigin: origin <- request!.readingOperands.at(symbol)
+            if(origin!.source==NULL){continue()}
             if(request!.edits.containsKey(origin!.position!.node!.pItem)){continue()}
             our WorldFrame: value <- projectFrame(request,origin!.source)
             value!.inferredReading <- true; request!.readingSystem!.resolve(value!.facts)

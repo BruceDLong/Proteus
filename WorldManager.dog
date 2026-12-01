@@ -1078,6 +1078,7 @@ struct WorldFrame {
     our WorldRequirement: pendingRequirements
     me WorldRequirementCursor: memberRequirements
     our POV: nextOperand
+    our POV: templateMember // Next corresponding member of a proved fixed actual layout.
     our POV: priorOperand
     our infonState: joining
     me bool: joinBody <- false
@@ -1231,7 +1232,7 @@ struct WorldRequest {
         withEach bindings in parameterBindings{
             withEach argument in bindings!.arguments{argument!.unresolvedReads.clear()}
         }
-        readingOrigins.clear(); readingDestinations.clear(); readingSystem <- NULL
+        readingOrigins.clear(); readingOperands.clear(); readingDemand <- NULL; readingSystem <- NULL
         parameterBindings.clear(); productionBindingCopies.clear(); productionBindingActive.clear(); productionArgumentScopes.clear()
         previousValue <- NULL; productionSession <- NULL; releaseCheckedViews(); productionScratch.clear()
         releaseTemporalProduction()
@@ -2757,6 +2758,12 @@ struct WorldPOVGraph {
             }
             if(slot!=NULL and (slot!.hasFixedOperands() or memberSequence(frame))){
                 frame!.nextOperand <- slot!.items.head
+                if(memberSequence(frame) and frame!.templateContext and frame!.navigation!=NULL and
+                   frame!.node!.pItem!==frame!.navigation!.node!.pItem and
+                   stableOrderedLayout(request,frame!.node!.pItem) and stableOrderedLayout(request,frame!.navigation!.node!.pItem) and
+                   frame!.node!.pItem!.infSize!.num==frame!.navigation!.node!.pItem!.infSize!.num){
+                    frame!.templateMember <- frame!.navigation!.node!.pItem!.value!.items.head
+                }
                 // A finite template is read once, then projected into each member.
                 // Empty closed lists need no template evaluation.
                 if(memberSequence(frame) and slot!.listSpec!=NULL and
@@ -2898,7 +2905,17 @@ struct WorldPOVGraph {
         if(additive and left.overlay<0 and left.readingSource!=NULL){left.overlay <- NUM}
         if(additive and right.overlay<0 and right.readingSource!=NULL){right.overlay <- NUM}
         if(left.nominal!=NULL or right.nominal!=NULL){
-            left.outcome <- worldUnsupported; left.detail <- "Nominal expression needs type rules"; return(left)
+            // Subtracting two checked readings of the same declared coordinate
+            // supplies a displacement. Unrelated units still need a conversion.
+            if(additive and right.negatedOperand!=NULL and left.overlay==NUM and right.overlay==NUM and
+               left.meaningApplied and right.meaningApplied and left.nominal!=NULL and right.nominal!=NULL and
+               left.nominal!.baseDefinition!=NULL and left.nominal!.baseDefinition===right.nominal!.baseDefinition and
+               left.nominal!.baseDefinition!.parameterNames.isEmpty() and
+               left.qualifications.isEmpty() and right.qualifications.isEmpty() and
+               left.pendingChecks==NULL and right.pendingChecks==NULL){
+                left.nominal <- NULL; left.meaningApplied <- false
+                right.nominal <- NULL; right.meaningApplied <- false
+            }else{left.outcome <- worldUnsupported; left.detail <- "Nominal expression needs type rules"; return(left)}
         }
         if(left.overlay<0 or right.overlay<0){
             left.outcome <- worldPartial; left.detail <- "Expression operand type is unknown"; return(left)
@@ -3933,7 +3950,8 @@ struct WorldPOVGraph {
             else{request!.outcome <- worldPartial; request!.detail <- "Reference has no established occurrence"}
             return()
         }
-        if(completeFacts(facts, request!.requireSize) and (request!.readingSystem==NULL or request!.readingSystem!.openProofs.isEmpty())){
+        if(completeFacts(facts, request!.requireSize) and (request!.readingSystem==NULL or
+           request!.readingSystem!.openProofs.isEmpty() or request!.readingSystem!.selectedFeasible)){
             request!.outcome <- worldComplete
         }else{request!.outcome <- worldPartial}
         me bool: freeReadings <- request!.readingSystem!=NULL and !request!.readingSystem!.openProofs.isEmpty()
@@ -5615,6 +5633,14 @@ struct WorldManager {
         return(NULL)
     }
 
+    our WorldFrame: correspondenceMemberFrame(our WorldRequest: request, our WorldCorrespondence: lookup, our WorldPosition: source) <- {
+        if(!lookup!.parentTemplate){return(makeFrame(request,source!.node,source))}
+        our WorldFrame: recipe <- makeFrame(request,source!.node)
+        recipe!.navigation <- lookup!.query!.target
+        recipe!.lexicalParameters <- graph.parameterScope(source)
+        recipe!.templateContext <- true; recipe!.constraintSource <- true
+        return(recipe)
+    }
     void: supplyCorrespondence(our WorldRequest: request, our WorldFrame: frame) <- {
         our WorldCorrespondence: lookup <- frame!.lookup
         if(lookup!.result!.noConstraint){
@@ -5646,7 +5672,9 @@ struct WorldManager {
         }
         frame!.sourceEdge <- edge; frame!.sourceIsOperand <- false; frame!.sourceIsListSpec <- false
         frame!.prerequisite <- lookup!.result!.facts
-        if(frame!.prerequisite==NULL){frame!.prerequisite <- makeFrame(request, lookup!.result!.position!.node, lookup!.result!.position)}
+        if(frame!.prerequisite==NULL){
+            frame!.prerequisite <- correspondenceMemberFrame(request,lookup,lookup!.result!.position)
+        }
         frame!.prerequisite!.acquireOnly <- frame!.acquireOnly
         frame!.prerequisite!.constraintSource <- true
         frame!.correspondenceResult <- lookup!.result
@@ -5787,6 +5815,9 @@ struct WorldManager {
         if(headerOnly){
             actual! <- graph.read(request, lookup!.rhs!.node, lookup!.rhs!.node!.pParent, false, false, false, lookup!.rhs)
             if(actual!.outcome==worldWaiting){waitAt(request, frame, lookup!.rhs!.node!.pItem); return(false)}
+            our infonView: source <- lookup!.rhs!.node!.pItem
+            if(actual!.outcome==worldUnsupported and
+               (source!.viewMode==vmCursor or source!.partRef!=NULL or !source!.parts.isEmpty())){headerOnly <- false}
             // A different nominal type disproves this candidate even when the
             // selected pattern also asks for a value. Do not evaluate a known
             // nonmatch merely to prove the same mismatch again with more facts.
@@ -6137,7 +6168,7 @@ struct WorldManager {
                     lookup!.result!.position <- source
                 }else if(lookup!.capturing){
                     if(lookup!.candidate==NULL){
-                        lookup!.candidate <- makeFrame(request, source!.node, source)
+                        lookup!.candidate <- correspondenceMemberFrame(request,lookup,source)
                         request!.ready.append(frame); request!.ready.append(lookup!.candidate); return()
                     }
                     if(!graph.representableFacts(lookup!.candidate!.facts)){
@@ -6774,6 +6805,7 @@ struct WorldManager {
         our POV: edge <- graph.memberRelationship(lookup!.query!.relation); edge!.pItem <- source!.node!.pItem
         frame!.lookup <- graph.correspondence(lookup!.projectedTarget, edge, lookup!.query!.target, false)
         frame!.lookup!.query!.parentRequirement <- lookup!.query!.parentRequirement
+        frame!.lookup!.parentTemplate <- lookup!.parentTemplate
         frame!.lookup!.route <- lookup!.route
         frame!.lookup!.bounded <- true; frame!.lookup!.sourceResolved <- true
         frame!.lookup!.left!.shallow <- true; frame!.lookup!.right!.shallow <- true
@@ -8799,7 +8831,10 @@ struct WorldManager {
             if(frame!.temporalMembers==NULL and !frame!.constraintSource){frame!.membersBeforeTemporalContext <- true}
             our WorldPosition: parent <- frame!.navigation
             if(parent==NULL){parent <- graph.position(frame!.node)}
-            position <- graph.position(source, parent)
+            if(frame!.templateMember!=NULL){
+                position <- graph.position(frame!.templateMember,parent)
+                frame!.templateMember <- frame!.templateMember!.next
+            }else{position <- graph.position(source,parent)}
         }else if(source!.trueByDefinition){
             position <- graph.position(source)
             position!.owner <- frame!.node; position!.occurrence <- frame!.node
@@ -8969,7 +9004,7 @@ struct WorldManager {
 
     void: run(our WorldRequest: request) <- {
         while(request!.outcome==worldReady){
-            if(request!.ready.isEmpty()){break()}
+            if(request!.ready.isEmpty() and !requestReadingObservation(request)){break()}
             our WorldFrame: frame <- request!.ready.popLast()
             request!.queueSteps <+- 1
             step(request, frame)

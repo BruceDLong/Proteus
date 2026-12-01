@@ -6119,3 +6119,43 @@ eliminations. Thirty-two calls used 64 of each. All 38 alternate-history
 fixture cases passed, and all ten history examples returned the expected
 outcome through the authenticated CLIP endpoint. The full suite retained
 its existing open-span alignment failure, `merge/dots/align4b`, in 1,112 tests.
+
+## D138. Evaluate temporal field relationships at the demanded occurrence
+
+The repeated difference in the field-history plan read the previous structural
+member of the recipe, a placeholder. Binding each member of a proved equal-width
+ordered recipe to its actual record position gives the cursor both its sibling
+and its enclosing T-state. A whole record advances these positions together.
+A selected member uses its established correspondence and the recipe's lexical
+bindings. Named temporal selection can evaluate a reference when its header
+alone cannot supply the requested field. Subtracting two checked numeric readings
+of the same unparameterized declaration yields a displacement. The two source
+occurrences keep their own qualifications. Different declarations still need a
+model expressing their conversion.
+
+A predecessor snapshot can describe the same numeric operand as an earlier
+record. Carry its original witness so equality evidence from successive
+records joins the same equations. A single selected field may need incoming
+observations. Index direct structural and fixed-index temporal uses in the
+nearby represented ordered records, queue only asserted numeric observations
+that use the selected occurrence, and follow their operand witnesses. The
+ordinary evaluator checks each queued premise. Unobserved expressions remain
+available for later demand. A known selected scalar can complete with free
+rational operands when the checked equations are consistent. A residual bound
+or lattice obligation still requires evidence. Publishing every determined intermediate would
+erase a distinction that callers can observe between demanding one reading
+and demanding all of them.
+
+For sparse exact elimination, visit rows that have only one remaining unknown
+first. Incidence lists locate the rows affected by each determined column.
+A shared listSpec can also create many reading witnesses from one syntax node.
+For ordinary positions, equal proof positions must have equal parent occurrences.
+Use the parent as a lookup key, then compare the full proof position and binding
+environment. Generated and virtual parents keep their existing identity checks.
+The residual system still uses D137 elimination and checks the original witness
+domains. Repeated full-system settlement would rescan earlier rows. A built-in
+difference solver would tie evaluation order to a particular model. Neither
+approach is necessary for these affine chains.
+
+Field roles across a whole history remain a separate design question. Shared
+temporal support under D117 establishes a field occurrence in one state.
