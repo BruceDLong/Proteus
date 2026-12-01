@@ -2303,3 +2303,21 @@ the subject header. A cell with an established support can follow a second
 field reference directly in that state. An ordinal supplied on its own pays
 the source layout's addressing cost. A whole request uses a forward cursor.
 Explicit search continues to use its ordinary correspondence rules.
+
+## Coupled field-history constraints (D140)
+
+A named field history may carry a second listSpec on an embedded suffix.
+For numeric roles `x` and `d`, the following declaration says that each
+applicable `d` equals the current location minus its predecessor.
+
+```proteus
+#Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T
+```
+
+A reading of `%System@[2].x` can consequently use the observed second `d`
+and the first `x`. A further field can constrain that same `d` through
+its own listSpec. The normalizer checks the original roles when preparing
+the spans, qualifies numeric witnesses by source occurrence, and settles
+the connected equations once per request. A selected result preserves its
+source position and the unevaluated fields on either side of it. See the
+[Stage 4 model and scaling tests](field-history-correspondence-plan.md#stage-4-verification).

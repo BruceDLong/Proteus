@@ -173,6 +173,8 @@ TestsToRun = `
     unit/fieldHistory/symbolicDemand
     unit/fieldHistory/projectIdentity
     unit/fieldHistory/projectScaling
+    unit/fieldHistory/coupledScaling
+    unit/fieldHistory/coupledIdentity
     unit/wordArguments/partial
     unit/parserWords/parameters
     unit/parserWords/invalidParameters
@@ -3496,6 +3498,103 @@ struct GLOBAL {
                 agent.endWorldSessions(); modelMngr.clear()
             }
         }
+    }
+    void: unit_fieldHistory_coupledScaling(me string: testName) <- {
+        me List<int>: lengths <- [16,32,64,128]
+        withEach length in lengths{
+            me Agent: agent
+            me string: subject <- "#System=track:{T {x:_ d:_ c:_}| "
+            withEach i in range 0 .. length{
+                me string: anchor <- "%?"
+                if(i==1 or i==length/2){anchor <- toString((i+1)*(i+2)/2)}
+                subject <+- "{x:"+anchor+" d:%? c:%?} "
+            }
+            me List<string>: declarations
+            declarations.append("{#x=_ #d=_ #c=_}"); declarations.append(subject+"}")
+            declarations.append("#Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T")
+            declarations.append("#Change={T (%System.c)| %? %? &{T **(%System.d -(%tprev.d))| ...}}^T")
+            declarations.append("#Observed={T (%System.c)| %? %? &{T 1| ...}}^T")
+            withEach declaration in declarations{
+                me WorldParseResult: parsed <- agent.worldManager.parse(declaration)
+                if(parsed.target==NULL){FAIL(parsed.error)}
+                our WorldRequest: named <- agent.normalize(parsed.target)
+                if(named!.failed() or named!.fieldConstraintStates!=0 or named!.fieldHistoryMembers!=0){FAIL("Field declaration evaluated its members: "+named!.error())}
+            }
+            me List<string>: queries; queries.append("%System@["+toString(length)+"].x"); queries.append("{T (%System.x)| ...}")
+            withEach query in queries{
+                me WorldParseResult: parsed <- agent.worldManager.parse(query)
+                our WorldRequest: answer <- agent.normalize(parsed.target)
+                our infonView: last <- parsed.target!.pItem
+                if(last!.value!.overlayType==LST and last!.value!.items.tail!=NULL){last <- last!.value!.items.tail!.pItem}
+                print("Coupled ",length," states ",answer!.fieldConstraintStates," rows ",answer!.fieldConstraintRows," positions ",answer!.correspondencePositions,
+                    " frames ",answer!.framesCreated," queue ",answer!.queueSteps," eliminations ",answer!.readingEliminations," coefficients ",answer!.readingCoefficientVisits,"\n")
+                if(!answer!.complete() or last!.fetchInt()!=length*(length+1)/2 or answer!.fieldConstraintStates!=length or
+                   answer!.fieldConstraintRows!=3*length-5 or answer!.correspondencePositions>10*length+20 or answer!.framesCreated>30*length or
+                   answer!.queueSteps>60*length or answer!.readingCoefficientVisits>65*length or answer!.readingEliminations>8*length){FAIL("Coupled field demand: "+answer!.error())}
+            }
+            agent.endWorldSessions(); modelMngr.clear()
+        }
+    }
+    void: unit_fieldHistory_coupledIdentity(me string: testName) <- {
+        me Agent: agent; Allocate(agent.identityRegistry); agent.worldManager.control!.identities <- agent.identityRegistry
+        me List<string>: given <- ["{#x=_ #d=_ #c=_}",
+            "#System=track:{T {x:_ d:_ c:_}| {x:%? d:%? c:%?} {x:3 d:%? c:%?} {x:%? d:%? c:%?} {x:10 d:%? c:%?} {x:%? d:%? c:%?}}",
+            "#Observed={T (%System.c)| %? %? &{T 1| ...}}^T"]
+        withEach input in given{
+            me WorldParseResult: parsed <- agent.worldManager.parse(input)
+            our WorldRequest: added <- agent.normalize(parsed.target)
+            if(added!.failed() or added!.fieldConstraintStates!=0){FAIL("Symbolic field setup: "+added!.error())}
+        }
+        me WorldParseResult: read <- agent.worldManager.parse("%System@[5].c")
+        our WorldRequest: local <- agent.normalize(read.target)
+        if(!local!.complete() or read.target!.pItem!.fetchInt()!=1 or local!.fieldConstraintStates!=1 or local!.fieldConstraintRows!=1){
+            FAIL("A pointwise field constraint walked unrelated states: "+local!.error())
+        }
+        given <- ["#Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T",
+            "#Change={T (%System.c)| %? %? &{T **(%System.d -(%tprev.d))| ...}}^T"]
+        withEach input in given{
+            read <- agent.worldManager.parse(input); our WorldRequest: added <- agent.normalize(read.target)
+            if(added!.failed() or added!.fieldConstraintRows!=0){FAIL("A declaration solved its field list")}
+        }
+        read <- agent.worldManager.parse("{T (%System.x)| ...}")
+        our WorldRequest: header <- agent.worldManager.acquireHeader(agent.startSession(),agent.worldManager.graph.position(read.target),
+            agent.getLocaleBaseName(),agent.world,agent.identityRegistry)
+        if(!header!.complete() or header!.provenance==NULL or header!.fieldConstraintRows!=0){FAIL("Header lost its symbolic field")}
+        our WorldPosition: view <- header!.provenance!.position
+        our WorldPosition: subject <- view!.node!.fieldHistory!.subject
+        our POV: last <- subject!.node!.pItem!.value!.items.tail
+        our POV: first <- subject!.node!.pItem!.value!.items.head
+        our POV: x <- last!.pItem!.value!.items.head
+        our POV: d <- x!.next
+        our POV: earlier <- first!.pItem!.value!.items.head
+        our infonView: held <- first!.next!.next!.pItem!.value!.items.head!.next!.pItem
+        agent.worldManager.prepareInput(held)
+        read <- agent.worldManager.parse("{T (%System.x)| ...}@[5]")
+        our WorldRequest: pending <- agent.normalize(read.target)
+        if(pending!.status().outcome!=worldWaiting or pending!.publications!=0){FAIL("Unfinished coupled observation did not wait")}
+        held!.streamState <- parseDone; agent.worldManager.inputReady(held)
+        if(!pending!.complete() or pending!.selectedSource()!==x or x!.pItem!.fetchInt()!=15 or
+           earlier!.pItem!.value!.evalMode!=emUnknown or d!.pItem!.value!.evalMode!=emUnknown or
+           first!.pItem!.value!.items.tail!.pItem!.value!.evalMode!=emUnknown){FAIL("Selected inverse lost its original or wrote an undemanded field: "+pending!.error())}
+        agent.endWorldSessions()
+        read <- agent.worldManager.parse("%System@[4].d=9")
+        our WorldRequest: conflict <- agent.normalize(read.target)
+        if(conflict!.status().outcome!=worldRejected or conflict!.publications!=0 or x!.pItem!.fetchInt()!=15 or
+           d!.pItem!.value!.evalMode!=emUnknown){FAIL("Conflicting projected observation escaped its transaction")}
+        read <- agent.worldManager.parse("%System@[1].x")
+        our WorldRequest: prior <- agent.normalize(read.target)
+        if(!prior!.complete() or earlier!.pItem!.fetchInt()!=1){FAIL("Later demand lost the symbolic relationship")}
+        // Request the location before the constrained list is declared in
+        // this same normalization. The retained result must acquire the row.
+        me Agent: another; Allocate(another.identityRegistry); another.worldManager.control!.identities <- another.identityRegistry
+        read <- another.worldManager.parse("{#x=_ #d=_ #System=track:{T {x:_ d:_}| {x:1 d:0} {x:%? d:2}} %System@[2].x #Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T}")
+        our WorldRequest: late <- another.normalize(read.target)
+        our POV: answer <- read.target!.pItem!.value!.items.tail!.previousNode()
+        if(answer!.pItem!.value!.evalMode!=emLiteral or answer!.pItem!.fetchInt()!=3 or late!.fieldConstraintRows!=1){
+            FAIL("An earlier demand lost a later field listSpec")
+        }
+        another.endWorldSessions()
+        agent.endWorldSessions(); modelMngr.clear()
     }
     void: unit_fieldHistory_connectedScaling(me string: testName) <- {
         me List<int>: widths <- [16,32,64,128]

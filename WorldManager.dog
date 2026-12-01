@@ -12,6 +12,7 @@ struct WorldModelLock: wraps=Nested_Lock_Mutex {}
 #include WorldTemporalProduction.dog
 #include WorldTemporalViews.dog
 #include WorldFieldHistory.dog
+#include WorldFieldConstraints.dog
 #include WorldGeneratedOccurrences.dog
 #include WorldPrivateMembers.dog
 #include WorldProductionFrontier.dog
@@ -1238,6 +1239,7 @@ struct WorldRequest {
         previousValue <- NULL; productionSession <- NULL; releaseCheckedViews(); productionScratch.clear()
         releaseTemporalProduction()
         stableLayoutProofs.clear(); stableOrderedLayoutProofs.clear(); listLayouts.clear()
+        earlyFieldReads.clear(); fieldQueue.clear(); fieldBatches.clear(); namedFieldRules.clear(); pendingFieldRules.clear(); fieldReadings.clear(); fieldProofs.clear(); fieldBatch <- NULL
         cursorWrites.clear(); cursorWriteTargets.clear(); associations.clear(); completedOccurrences.clear(); boundaries.clear(); sparseEdits.clear(); unitOrigins.clear(); ready.clear(); attempts.clear(); activeContexts.clear(); edits.clear(); declarations.clear(); scopedDeclarations.clear(); nameBindings.clear(); resolvingNames.clear(); interactionContext <- NULL; declarationOrigins.clear(); root <- NULL; waitingFrame <- NULL
     }
     void: cancel() <- {
@@ -4211,6 +4213,7 @@ struct WorldPOVGraph {
                 }
             }
         }
+        commitFieldRules(request)
         withEach origin in request!.declarationOrigins{declarationOrigins.insert(origin)}
         withEach entries in request!.declarations{
             withEach definition in entries!.entries{addDefinition(definitions, definition)}
@@ -4789,7 +4792,12 @@ struct WorldManager {
             if(request!.outcome==worldWaiting and request!.waitingInput===item){
                 request!.resumedInput <- true
                 request!.waitingInput <- NULL
-                request!.ready.append(request!.waitingFrame); request!.waitingFrame <- NULL
+                // A field-equation walk can wait after the answer frame has
+                // finished. Its saved state resumes directly from run().
+                if(request!.fieldBatch==NULL or request!.waitingFrame!==request!.root or !request!.root!.finished){
+                    request!.ready.append(request!.waitingFrame)
+                }
+                request!.waitingFrame <- NULL
                 request!.outcome <- worldReady; request!.detail <- ""
                 run(request)
             }
@@ -8010,6 +8018,9 @@ struct WorldManager {
             binding!.target <- graph.namedTarget(frame!.nameValue!.correspondenceResult!.position)
             if(binding!.target==NULL){frame!.facts.outcome <- worldError; frame!.facts.detail <- "Cyclic occurrence alias"; stopFrame(request,frame); return(false)}
             binding!.kind <- 2
+            if(binding!.target!.node!.fieldHistory!=NULL and binding!.target!.node!.fieldHistory!.spanRule!=NULL){
+                requireFieldRule(request,binding!.target!.node!.fieldHistory!.spanRule,true)
+            }
         }else{
             frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Name binding needs one established occurrence"; stopFrame(request,frame); return(false)
         }
@@ -8092,6 +8103,10 @@ struct WorldManager {
         if(frame!.node!.pItem!.streamState==parseStarted or frame!.node!.pItem!.streamState==parseListReady){waitAt(request, frame, frame!.node!.pItem); return()}
         if(frame!.node!.pItem!.graphParseError!=""){frame!.facts.outcome <- worldError; frame!.facts.detail <- frame!.node!.pItem!.graphParseError; stopFrame(request, frame); return()}
         if(frame!.path==NULL){Allocate(frame!.path)}
+        if(frame!.path!.source==NULL and frame!.templateContext and request!.fieldBatch!=NULL and
+           request!.fieldBatch!.rule!=NULL and request!.fieldBatch!.rule!.operands.containsKey(frame!.node!.pItem)){
+            if(!fieldRuleOperand(request,frame,request!.fieldBatch)){return()}
+        }
         if(frame!.path!.source==NULL and frame!.node!.pItem!.templateReference){
             if(frame!.nameValue==NULL){
                 our POV:: templateValue{949}; templateValue!.pItem <- graph.pathBody(frame!.node!.pItem,false)
@@ -8297,6 +8312,10 @@ struct WorldManager {
             if(path!.fieldSource!.facts.outcome!=worldReady){frame!.facts <- path!.fieldSource!.facts; stopFrame(request,frame); return()}
             if(path!.fieldSource!.correspondenceResult!=NULL and path!.fieldSource!.correspondenceResult!.position!=NULL){
                 path!.source <- path!.fieldSource!.correspondenceResult!.position
+                if(path!.source!.node!.fieldHistory!=NULL and path!.source!.node!.fieldHistory!.spanRule!=NULL and
+                   !frame!.referenceOnly and !frame!.headerOnly){
+                    useFieldRule(request,frame,path!.source!.node!.fieldHistory!.spanRule)
+                }
             }
         }
         if(frame!.templateContext and path!.source!.node!.fieldHistory!=NULL and frame!.navigation!=NULL){
@@ -9117,7 +9136,10 @@ struct WorldManager {
 
     void: run(our WorldRequest: request) <- {
         while(request!.outcome==worldReady){
-            if(request!.ready.isEmpty() and !requestReadingObservation(request)){break()}
+            if(request!.ready.isEmpty() and !requestReadingObservation(request)){
+                if(!requestFieldEquations(request)){break()}
+                if(request!.ready.isEmpty()){continue()}
+            }
             our WorldFrame: frame <- request!.ready.popLast()
             request!.queueSteps <+- 1
             step(request, frame)
@@ -9127,7 +9149,7 @@ struct WorldManager {
                 frame!.referenceStaged <- true
                 if(!stageOccurrence(request,frame!.referenceTarget,frame)){break()}
             }
-            if(frame!.finished){settleAcquisition(request, frame)}
+            if(frame!.finished){settleAcquisition(request, frame); noteFieldReading(request,frame)}
             if(frame!.finished and frame!.navigation!=NULL and (frame!.acquisitionSettled or graph.completeFacts(frame!.facts, false))){
                 if(request!.completedOccurrences.containsKey(frame!.node)){request!.completedOccurrences.at(frame!.node) <- frame}
                 else{request!.completedOccurrences.insert(frame!.node, frame)}
@@ -9135,7 +9157,7 @@ struct WorldManager {
             if(frame!.finished and frame!.context!=NULL){graph.leaveActiveContext(request,frame)}
         }
         if(request!.outcome==worldReady and request!.hasReadingEquations and request!.root!.facts.outcome==worldReady and
-           !request!.root!.referenceOnly and graph.settleReadings(request)){stageSolvedReadings(request)}
+           !request!.root!.referenceOnly and graph.settleReadings(request)){stageSolvedReadings(request); stageDemandedFields(request)}
         if(request!.outcome==worldReady){graph.finish(request)}
         if(request!.outcome!=worldWaiting){request!.releaseProgress()}
     }

@@ -85,6 +85,7 @@ struct WorldReadingSystem {
     me Set<our WorldReadingProof>: visited
     me List<our WorldReadingProof>: proofs
     me Set<our WorldReadingProof>: openProofs
+    me bool: orderedFields <- false
     me bool: selectedFeasible <- false
     me List<our WorldLinearSum>: equations
     me string: error
@@ -177,7 +178,15 @@ struct WorldReadingSystem {
             }
             our WorldSummand: pivot
             me FlexNum: divisor
-            withEach term in row!.terms{pivot <- term!.symbol; divisor <- term!.coefficient; break()}
+            // An ordered local relationship introduces fields at its newest
+            // support. Keep earlier free coordinates as parameters until an
+            // anchor determines them. Pointer order can otherwise make each
+            // new row rewrite the entire processed prefix.
+            withEach term in row!.terms{
+                if(pivot==NULL or term!.symbol!.fieldOrder>pivot!.fieldOrder){pivot <- term!.symbol; divisor <- term!.coefficient}
+                if(!orderedFields){break()}
+                coefficientVisits <+- 1
+            }
             if(divisor==0){error <- "Empty numeric operand domain"; return(false)}
             our WorldLinearSum:: normalized; normalized!.addSum(row,FlexNum("1")/divisor)
             coefficientVisits <+- 2*row!.terms.size()
@@ -256,8 +265,7 @@ struct WorldReadingSystem {
 }
 struct WorldReadingRows {me Set<our WorldLinearSum>: rows}
 struct WorldPOVGraph {
-    me bool: settleReadings(our WorldRequest: request) <- {
-        our WorldReadingSystem:: system
+    me bool: collectRequiredReadings(our WorldRequest: request, our WorldReadingSystem: system) <- {
         me List<our WorldFrame>: pending; pending.append(request!.root)
         withEach update in request!.edits{pending.append(update)}
         me Set<our WorldFrame>: seen
@@ -281,13 +289,20 @@ struct WorldPOVGraph {
                 request!.sequenceVisits <+- members.visits
             }
         }
+        return(true)
+    }
+    me bool: settleReadings(our WorldRequest: request) <- {
+        our WorldReadingSystem:: system
+        if(!collectRequiredReadings(request,system)){return(false)}
+        system!.orderedFields <- !request!.fieldProofs.isEmpty()
+        withEach proof in request!.fieldProofs{system!.collect(proof)}
         if(system!.equations.isEmpty()){return(true)}
         request!.readingEquations <- system!.equations.size()
         me bool: feasible <- system!.solve(); request!.readingEliminations <- system!.eliminations
         request!.readingCoefficientVisits <- system!.coefficientVisits
         if(!feasible){request!.outcome <- worldRejected; request!.detail <- system!.error; return(false)}
-        if(request!.readingObservations>0 and !system!.openProofs.isEmpty() and
-           !system!.openProofs.contains(request!.readingDemand!.answerProof)){
+        me bool: selected <- request!.readingObservations>0 and !system!.openProofs.contains(request!.readingDemand!.answerProof)
+        if((selected or !request!.fieldProofs.isEmpty()) and !system!.openProofs.isEmpty()){
             // Consistent affine rows over unrestricted rationals have a solution
             // for every choice of free columns. An open domain/lattice check or
             // an unresolved required edit still needs its ordinary proof.
@@ -300,7 +315,7 @@ struct WorldPOVGraph {
             withEach update in request!.edits{
                 if(system!.openProofs.contains(update!.facts.readingProof)){system!.selectedFeasible <- false; break()}
             }
-            if(system!.selectedFeasible){request!.root!.facts.readingProof <- request!.readingDemand!.answerProof}
+            if(system!.selectedFeasible and selected){request!.root!.facts.readingProof <- request!.readingDemand!.answerProof}
         }
         request!.readingSystem <- system
         return(true)
@@ -359,14 +374,14 @@ struct WorldPOVGraph {
     }
     // Only a required positive reading equality supplies an equation. Extent,
     // nominal and representation checks still run through the ordinary merge.
-    me WorldScalar: mergeReadings(our WorldRequest: request, me WorldScalar: left, me WorldScalar: right, our POV: edge, me bool: openHeaderOnly) <- {
+    me WorldScalar: mergeReadings(our WorldRequest: request, me WorldScalar: left, me WorldScalar: right, our POV: edge, me bool: openHeaderOnly, me bool: requiredEquation <- false) <- {
         me bool: symbolic <- left.linearSum!=NULL or right.linearSum!=NULL or
             (left.intervalForm!=NULL and right.hasValue) or (right.intervalForm!=NULL and left.hasValue)
         me bool: leftSource <- left.summand!=NULL or left.readingSource!=NULL
         me bool: rightSource <- right.summand!=NULL or right.readingSource!=NULL
         me bool: binding <- (left.parameterBindingRequired and leftSource and (right.hasValue or rightSource)) or
             (right.parameterBindingRequired and rightSource and (left.hasValue or leftSource))
-        if(!(symbolic or binding) or (left.hasValue and right.hasValue) or edge!.cursorCarry or edge!.forceID or
+        if(!(symbolic or binding or (requiredEquation and (leftSource or rightSource))) or (left.hasValue and right.hasValue) or edge!.cursorCarry or edge!.forceID or
            edge!.looseSize() or edge!.looseType() or !left.equationOperand(leftSource) or !right.equationOperand(rightSource)){
             return(merge(left,right,edge,openHeaderOnly))
         }
@@ -547,7 +562,7 @@ struct WorldManager {
             if(request!.readingObservations>0 and symbol!==request!.readingDemand!.requested){continue()}
             if(!request!.readingOperands.containsKey(symbol)){continue()}
             our WorldReadingOrigin: origin <- request!.readingOperands.at(symbol)
-            if(origin!.source==NULL){continue()}
+            if(origin!.source==NULL or symbol!.fieldOperand){continue()}
             if(request!.edits.containsKey(origin!.position!.node!.pItem)){continue()}
             our WorldFrame: value <- projectFrame(request,origin!.source)
             value!.inferredReading <- true; request!.readingSystem!.resolve(value!.facts)

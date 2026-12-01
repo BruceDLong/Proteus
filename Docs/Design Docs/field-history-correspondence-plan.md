@@ -4,7 +4,7 @@
 **Audience:** Codex, developing Proteus on LightHigh  
 **Purpose:** Enable ordinary models of variation, velocity, acceleration and other relationships between the fields of an evolving object.  
 **Scope:** Extend and repair the existing temporal correspondence, reference, listSpec and inference machinery. Keep the current grammar. No new calculus operators, exponentiation syntax or separate mapped-list subsystem.  
-**Status:** Stages 1 and 2 are implemented under D138. Stage 3 implements the cell-relative field-history rule under D139. Section 3 records the original CLIP baseline. Stage 4 remains open.
+**Status:** Stages 1 and 2 are implemented under D138. Stage 3 implements the cell-relative field-history rule under D139. Stage 4 implements coupled numeric listSpecs over represented field histories under D140. Section 3 records the original CLIP baseline.
 
 ## 1. The design decision
 
@@ -508,3 +508,77 @@ control still returned `{T x:3}`.
 All 60 field-history fixtures and both new compiled checks passed. The full
 suite reported one failure in 1,177 tests, the existing
 `merge/dots/align4b` open-span alignment case.
+
+### Stage 4 verification
+
+The [two-state CLIP example](../../Examples/field-history-inverse.pr) gives
+the displacement as 2 and the first location as 1. The last expression asks
+for the original second location. The backward-difference listSpec supplies
+the equation that gives 3.
+
+The five-state acceptance model uses these declarations. They can be entered
+in order, followed by any of the queries below. Establish the global subject
+name before declaring a view that refers to it. Location and displacement
+observations can arrive in either order.
+
+```proteus
+{#x=_ #d=_ #c=_}
+#System=track:{T {x:_ d:_ c:_}| {x:%? d:%? c:%?} {x:3 d:%? c:%?} {x:%? d:%? c:%?} {x:10 d:%? c:%?} {x:%? d:%? c:%?}}
+#Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T
+#Change={T (%System.c)| %? %? &{T **(%System.d -(%tprev.d))| ...}}^T
+#Observed={T (%System.c)| %? %? &{T 1| ...}}^T
+```
+
+| Query | Reading |
+| --- | --- |
+| `%System@[5].x` | 15 at the original fifth location |
+| `{T (%System.x)\| ...}` | 1, 3, 6, 10, 15 |
+| `{T (%System.d)\| ...}@[1:*4+{...}]` | 2, 3, 4, 5 |
+| `{T (%System.c)\| ...}@[2:*3+{...}]` | 1, 1, 1 |
+
+In a fresh model, asking only for `%System@[5].x` writes 15 at the original
+fifth location. The first and third locations and the unrequested differences
+stay symbolic even though the equations determine them. A later request can
+acquire them through the same constraints. With only one location anchor, the
+slope stays free. A conflicting observation rejects before any source write.
+
+The scaling family uses two interior location anchors and the same three
+suffix rules at every length. Each request examines one temporal history.
+For fixed role count, record width and nesting, the number of states, rows
+and coefficient visits grows linearly on this family. Ordered maps and sets
+also incur lookup costs, and exact rational arithmetic depends on bit length.
+There is no general linear-time bound for arbitrary constraint systems.
+
+| States | 16 | 32 | 64 | 128 |
+| --- | ---: | ---: | ---: | ---: |
+| Required field equations | 43 | 91 | 187 | 379 |
+| Selected last location, correspondence positions | 102 | 198 | 390 | 774 |
+| Selected last location, queue steps | 454 | 934 | 1,894 | 3,814 |
+| Selected last location, row eliminations | 81 | 177 | 369 | 753 |
+| Selected last location, coefficient visits | 692 | 1,500 | 3,116 | 6,348 |
+| Whole location history in a later request, coefficient visits | 680 | 1,488 | 3,104 | 6,336 |
+
+The selected-location case also passed at 128, 256, 512 and 1,024 states in
+fresh TestProteus processes. Median elapsed times across five runs at each
+length were 33, 65, 130 and 267 ms on the development machine, including
+startup, parsing the subject, declaring the views and checking the answer.
+
+Before ordering pivots by support, the selected case visited 1,960, 8,486
+and 31,852 coefficients at lengths 16, 32 and 64. The regression bounds
+coefficient visits, eliminations, correspondence positions, frames and queue
+steps independently. The pointwise constant-span control checks one state
+for a single requested reading.
+
+The rebuilt CLIP service returned 3 for the original second location and 2
+when the same rule was run forward with both locations given. It returned the
+four five-state readings above on separate runs. In the single-infon examples,
+CLIP reports the enclosing record as partial while displaying the solved
+reading and the symbolic declarations. Removing the second anchor left the
+selected location unknown. Adding a conflicting fifth location of 16 rejected
+the model. The four scalar and temporal controls in §8 and the fixed-length
+alternate-history control all completed.
+
+All 83 field-history fixtures and both compiled Stage 4 checks passed. The
+full suite reported one failure in 1,202 tests, the existing
+`merge/dots/align4b` open-span alignment case. Slipstream linked the rebuilt
+shared library and displayed its project board and the colored 3D widget.

@@ -822,6 +822,19 @@ support. Appending `@[2]` reads `x:3`. The parentheses group the reference
 inside the listSpec. To name this view symbolically, enter `#Locations={T (%System.x)| ...}^T`. A second listSpec can then refer to it with `{T (%Locations)| ...}`. Equal field names in observations alone supply no role
 declaration. `%System@[2].x^T` continues to denote a one-member window.
 
+A second listSpec on an embedded span constrains the original field in both
+directions. With numeric models `#x=_` and `#d=_`, the following declaration
+constrains the displacement from the second state onward.
+
+```proteus
+#Diff={T (%System.d)| %? &{T **(%System.x -(%tprev.x))| ...}}^T
+```
+
+If the first location is 1 and the second displacement is 2,
+`%System@[2].x` yields 3. The first displacement is outside the suffix.
+The view remains symbolic until a reading or observation needs its equations. A named field list such as `%Locations` can supply its current cell inside the recipe. A bare `%tprev` there refers to the preceding occurrence of the constrained field.
+[Runnable two-state example](../Examples/field-history-inverse.pr).
+
 For a supported state or part, `.begin` and `.end` expose the support's identity-bearing boundaries. The state's S- and T-views agree on those boundaries; parts can share the whole state's boundaries. Printed `NULL:` labels identify boundary occurrences, not timestamps or measured durations. Shared boundaries do not identify different parts with each other.
 
 General rooting, retiming and whole/part alignment across separate histories remain outside this increment. In particular, several Earth states within one Sol state require more than matching their list indices. A foreign lifetime used inside another subject's state may report unsupported pending a support-correspondence proof. See Appendix A21.

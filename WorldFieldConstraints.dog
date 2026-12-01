@@ -1,0 +1,386 @@
+// The outer listSpec supplies the original field. The embedded suffix supplies
+// a second, required listSpec over the same cells. Keep its lexical expression
+// and evaluate it only when a reading of the connected roles is demanded.
+struct WorldFieldRule {
+    our WorldFieldHistory: target
+    our infonView: recipe
+    me int64: prefix
+    me bool: neighbours <- false
+    me Set<string>: roles
+    me Map<our infonView,our WorldPosition>: operands
+}
+struct WorldFieldHistory {our WorldFieldRule: spanRule}
+struct WorldReadingProof {our WorldFieldRule: fieldRule}
+struct WorldFrame {our WorldFieldRule: inlineFieldRule}
+struct WorldFieldRules {
+    me List<our WorldFieldRule>: rules
+    me Set<our WorldFieldRule>: known
+    void: add(our WorldFieldRule: rule) <- {if(!known.contains(rule)){known.insert(rule); rules.append(rule)}}
+}
+struct WorldFieldBatch {
+    our WorldPosition: subject
+    me Set<string>: roles
+    me List<our WorldFieldRule>: rules
+    our WorldWalk: walk
+    our WorldPosition: singleState
+    me bool: multipleStates <- false
+    me bool: local <- false
+    our WorldPosition: state
+    me int64: ordinal
+    me int64: nextRule
+    our WorldFieldRule: rule
+    our WorldPosition: field
+    our WorldFrame: left
+    our WorldFrame: right
+}
+struct WorldFieldReading {
+    our WorldPosition: at
+    our WorldSummand: symbol
+    our WorldFrame: demanded
+}
+struct WorldSummand {
+    me bool: fieldOperand <- false
+    me int64: fieldOrder
+}
+struct WorldRequest {
+    me Set<our WorldFieldRule>: namedFieldRules
+    me Map<our POV,our WorldFieldRules>: pendingFieldRules
+    me List<our WorldFieldBatch>: fieldQueue
+    me Map<our POV,our WorldFieldBatch>: fieldBatches
+    me Map<our WorldSummand,our WorldFieldReading>: fieldReadings
+    our WorldFieldBatch: fieldBatch
+    me List<our WorldFrame>: earlyFieldReads
+    me bool: fieldReadsPrepared <- false
+    me bool: hasInlineFieldRules <- false
+    me List<our WorldReadingProof>: fieldProofs
+    me uint64: fieldConstraintStates <- 0
+    me uint64: fieldConstraintRows <- 0
+}
+struct WorldPOVGraph {
+    // Names and their qualified subjects have the same catalogue lifetime.
+    me Map<our POV,our WorldFieldRules>: fieldRules
+    our POV: fieldRuleSpan(our infonView: item) <- {
+        if(item==NULL or item!.value==NULL or item!.value!.tailUnfinished or item!.value!.items.head==NULL or
+           item!.value!.sizeMode==fromGiven or item!.orderMode==uUnordered){return(NULL)}
+        our POV: tail <- item!.value!.items.tail
+        if(!ruleEdge(tail,true) or !ruleList(tail!.pItem,true) or tail!.pItem!.value!.listSpec==NULL or
+           tail!.pItem!.value!.items.head!=NULL or !tail!.pItem!.value!.tailUnfinished or tail!.pItem!.infSize!.evalMode!=emUnknown){return(NULL)}
+        return(tail)
+    }
+    void: commitFieldRules(our WorldRequest: request) <- {
+        withEach group in request!.pendingFieldRules{
+            withEach rule in group!.rules{
+                if(!request!.namedFieldRules.contains(rule)){continue()}
+                our POV: subject <- rule!.target!.subject!.node
+                if(!fieldRules.containsKey(subject)){our WorldFieldRules:: stored; fieldRules.insert(subject,stored)}
+                fieldRules.at(subject)!.add(rule)
+            }
+        }
+    }
+    our WorldPosition: subjectOfField(our WorldPosition: field) <- {
+        if(field==NULL){return(NULL)}
+        if(field!.temporalSupport!=NULL){field <- field!.temporalSupport!.state}
+        if(field==NULL or field!.parent==NULL or field!.parent!.node!.pItem!.value!.timelike){return(NULL)}
+        our WorldPosition: parent <- field!.parent!.parent
+        while(parent!=NULL and parent!.embedded){parent <- parent!.parent}
+        if(parent!=NULL and parent!.node!.pItem!.value!.timelike){return(parent)}
+        return(NULL)
+    }
+}
+struct WorldManager {
+    me bool: prepareFieldRule(our WorldRequest: request, our WorldFrame: frame, our WorldPosition: view) <- {
+        our infonView: item <- frame!.node!.pItem
+        our POV: tail <- graph.fieldRuleSpan(item)
+        our WorldFieldRule:: rule; Allocate(rule!.target); rule!.target! <- view!.node!.fieldHistory!
+        rule!.target!.spanRule <- NULL
+        rule!.recipe <- tail!.pItem!.value!.listSpec
+        our infonView: selector <- graph.fieldSelector(item)
+        if(rule!.target!.declaration!.pItem!.value!.overlayType!=NUM){
+            frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "Field equations need a numeric scalar role"; stopFrame(request,frame); return(false)
+        }
+        if(selector!.cursorMode!=cmNamed){
+            frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "Field constraints need a named subject and a persistent role"; stopFrame(request,frame); return(false)
+        }
+        our POV: edge <- item!.value!.items.head
+        while(edge!==tail){
+            our infonView: skip <- edge!.pItem
+            if(!graph.ruleEdge(edge) or !skip!.independentTemporalValue or skip!.value!.evalMode!=emUnknown or skip!.type!=NULL or
+               !skip!.wrkList.isEmpty() or !graph.pureRecordProjectionRoot(skip) or skip!.infSize!.evalMode!=emUnknown){
+                frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "Field span prefix needs independent unconstrained cells"; stopFrame(request,frame); return(false)
+            }
+            rule!.prefix <+- 1; edge <- edge!.next
+        }
+        our infonView: header <- rule!.target!.header
+        if(header!.infSize!.evalMode==emLiteral and header!.infSize!.num<rule!.prefix){
+            frame!.facts.outcome <- worldRejected; frame!.facts.detail <- "Field list prefix exceeds its subject extent"; stopFrame(request,frame); return(false)
+        }
+        rule!.roles.insert(rule!.target!.role!.typeID())
+        // Index dependencies once. The normal scalar evaluator still checks
+        // signs, qualifications, arithmetic and the actual occurrence context.
+        me List<our infonView>: pending; pending.append(rule!.recipe)
+        while(!pending.isEmpty()){
+            our infonView: term <- pending.popLast()
+            if(term!.streamState!=parseDone or term!.invertMatch or term!.type!=NULL or term!.wordArguments!=NULL or term!.funcArgs!=NULL or
+               term!.innr!=NULL or !term!.wrkList.isEmpty() or !term!.parts.isEmpty() or term!.doReply){break()}
+            if(term!.viewMode==vmCursor){
+                our WorldPosition: linked
+                if(term!.cursorMode==cmNamed){
+                    our WordUse:: word; word!.setAsGiven(term!.parameterName)
+                    me WorldScalar: bound; bound <- graph.bind(request,bound,word,term!.lexicalScope,frame!.navigation)
+                    if(bound.outcome!=worldReady or bound.nominal==NULL){break()}
+                    our WorldNameBinding: binding <- graph.nameBinding(request,bound.nominal!.baseDefinition)
+                    if(binding==NULL or binding!.target==NULL){break()}
+                    if(term!.partRef==NULL){
+                        our WorldFieldHistory: role <- binding!.target!.node!.fieldHistory
+                        if(role==NULL or !graph.sameProofPosition(role!.subject,rule!.target!.subject)){break()}
+                        linked <- graph.fieldViewPosition(role,binding!.target!.writable)
+                    }else if(!graph.sameProofPosition(binding!.target,rule!.target!.subject)){break()}
+                }else if(term!.cursorMode==cmTPrev or term!.cursorMode==cmTNext){
+                    rule!.neighbours <- true
+                    if(term!.partRef==NULL){linked <- graph.fieldViewPosition(rule!.target)}
+                }else{break()}
+                if(term!.partRef!=NULL){
+                    our PartPath: path <- term!.partRef
+                    if(path!.pathMode!=dotField or path!.spec!=NULL or path!.continuation!=NULL){break()}
+                    our infonView: role <- path!.path
+                    if(role==NULL or graph.pathOperator(role)=="" or !role!.wrkList.isEmpty() or role!.partRef!=NULL){break()}
+                    linked <- proveFieldView(request,frame,rule!.target!.subject,role)
+                    if(linked==NULL){return(false)}
+                }
+                if(linked!.node!.fieldHistory!.declaration!.pItem!.value!.overlayType!=NUM){break()}
+                rule!.roles.insert(linked!.node!.fieldHistory!.role!.typeID())
+                rule!.operands.insert(term,linked)
+            }else if(term!.partRef==NULL and term!.value!.isExpression()){
+                our POV: child <- term!.value!.items.head
+                while(child!=NULL and graph.ruleEdge(child)){pending.append(child!.pItem); child <- child!.next}
+                if(child!=NULL){break()}
+            }else if(term!.partRef!=NULL or term!.value!.overlayType!=NUM or term!.value!.evalMode!=emLiteral){break()}
+            if(pending.isEmpty()){
+                // A constraint on an alias owns a new view. The source proof
+                // and any other alias keep their own declarations.
+                our WorldFieldHistory:: constrained; constrained! <- rule!.target!
+                constrained!.spanRule <- rule; view!.node!.fieldHistory <- constrained; return(true)
+            }
+        }
+        frame!.facts.outcome <- worldUnsupported; frame!.facts.detail <- "Field span needs a numeric recipe over proved roles of this subject"; stopFrame(request,frame); return(false)
+    }
+    void: requireFieldRule(our WorldRequest: request, our WorldFieldRule: rule, me bool: named) <- {
+        our POV: key <- rule!.target!.subject!.node
+        if(named){request!.namedFieldRules.insert(rule)}
+        if(graph.fieldRules.containsKey(key) and graph.fieldRules.at(key)!.known.contains(rule)){return()}
+        if(!request!.pendingFieldRules.containsKey(key)){our WorldFieldRules:: pending; request!.pendingFieldRules.insert(key,pending)}
+        request!.pendingFieldRules.at(key)!.add(rule)
+    }
+    void: useFieldRule(our WorldRequest: request, our WorldFrame: frame, our WorldFieldRule: rule) <- {
+        if(frame===request!.root){requireFieldRule(request,rule,false)}
+        else{request!.hasInlineFieldRules <- true; frame!.inlineFieldRule <- rule}
+    }
+    void: noteFieldReading(our WorldRequest: request, our WorldFrame: frame) <- {
+        if(frame!.headerOnly or frame!.referenceOnly or frame!.facts.outcome!=worldReady){return()}
+        if(frame!.inlineFieldRule!=NULL){
+            our WorldReadingProof:: required; required!.fieldRule <- frame!.inlineFieldRule
+            required!.left <- frame!.facts.readingProof; frame!.facts.readingProof <- required; frame!.inlineFieldRule <- NULL
+        }
+        if(frame!.facts.overlay==LST){return()}
+        me bool: explicitRead <- frame!.path!=NULL and frame!.correspondenceResult!=NULL and
+            frame!.correspondenceResult!.position!=NULL and !frame!.templateContext and !frame!.predicateOnly and !frame!.constraintSource
+        if(graph.fieldRules.isEmpty() and request!.pendingFieldRules.isEmpty() and !explicitRead and !request!.hasInlineFieldRules){return()}
+        our WorldPosition: at <- frame!.navigation
+        if(at==NULL or at!.node!==frame!.node or graph.subjectOfField(at)==NULL){
+            if(frame!.correspondenceResult==NULL or frame!.correspondenceResult!.position==NULL){return()}
+            at <- frame!.correspondenceResult!.position
+        }
+        our WorldPosition: subject <- graph.subjectOfField(at)
+        if(subject==NULL or subject!.node!.pItem!.value!.listSpec==NULL){return()}
+        if(!graph.fieldRules.containsKey(subject!.node) and !request!.pendingFieldRules.containsKey(subject!.node)){
+            // A later sibling declaration can constrain this already returned
+            // operand. Keep only actual reads, never the subject's full syntax.
+            if(!request!.fieldReadsPrepared and ((explicitRead and !request!.nameBindings.isEmpty()) or
+               (request!.hasInlineFieldRules and (explicitRead or at!.temporalSupport!=NULL)))){
+                request!.earlyFieldReads.append(frame)
+                if(!frame!.facts.hasValue and frame!.facts.linearSum==NULL and (frame!.facts.overlay==NUM or frame!.facts.overlay<0) and
+                   at!.node===at!.owner and at!.parent!=NULL and at!.parent!.node===at!.parent!.owner){
+                    our WorldFrame:: origin; origin!.node <- at!.node; origin!.navigation <- at; origin!.constraintSource <- true
+                    frame!.facts.readingSource <- graph.occurrenceReading(request,origin); frame!.facts.summand <- frame!.facts.readingSource
+                }
+            }
+            return()
+        }
+        bindFieldReading(request,frame,at,subject)
+    }
+    void: bindFieldReading(our WorldRequest: request, our WorldFrame: frame, our WorldPosition: at, our WorldPosition: subject) <- {
+        if(at!.temporalSupport!=NULL){at <- at!.temporalSupport!.state}
+        if(request!.checkedViewFacts.containsKey(at!.node!.pItem)){
+            our WorldFrame: checked <- request!.checkedViewFacts.at(at!.node!.pItem)
+            if(checked!.navigation!=NULL and graph.samePosition(graph.subjectOfField(checked!.navigation),subject)){at <- checked!.navigation}
+        }
+        if(at!.constraintRoot or at!.node!==at!.owner or at!.parent==NULL or at!.parent!.node!==at!.parent!.owner){return()}
+        our WordUse: label <- at!.node!.pItem!.type
+        if(label==NULL and at!.node!.pItem!.addedTypes.size()==1){label <- at!.node!.pItem!.addedTypes[0]}
+        if(label==NULL){return()}
+        if(!request!.fieldBatches.containsKey(subject!.node)){our WorldFieldBatch:: batch; batch!.subject <- subject; request!.fieldBatches.insert(subject!.node,batch); request!.fieldQueue.append(batch)}
+        if(request!.fieldBatch==NULL){
+            our WorldFieldBatch: batch <- request!.fieldBatches.at(subject!.node)
+            batch!.roles.insert(label!.typeID())
+            if(batch!.singleState==NULL){batch!.singleState <- at!.parent}
+            else if(!graph.samePosition(batch!.singleState,at!.parent)){batch!.multipleStates <- true}
+        }
+        if(frame!.facts.hasValue or frame!.facts.linearSum!=NULL or (frame!.facts.overlay>=0 and frame!.facts.overlay!=NUM)){return()}
+        our WorldFrame:: witness; witness!.node <- at!.node; witness!.navigation <- at; witness!.constraintSource <- true
+        our WorldSummand: symbol <- graph.occurrenceReading(request,witness)
+        if(!request!.fieldReadings.containsKey(symbol)){
+            our WorldFieldReading:: reading; reading!.at <- at; reading!.symbol <- symbol; symbol!.fieldOperand <- true
+            request!.fieldReadings.insert(symbol,reading)
+        }
+        our WorldFieldReading: reading <- request!.fieldReadings.at(symbol)
+        frame!.facts.readingSource <- symbol; frame!.facts.summand <- symbol
+        if(request!.fieldBatch!=NULL and symbol!.fieldOrder==0){symbol!.fieldOrder <- request!.fieldBatch!.ordinal}
+        if(request!.fieldBatch==NULL and at!.writable and (reading!.demanded==NULL or frame!.node===at!.node) and !frame!.predicateOnly and
+           !frame!.templateContext and !frame!.constraintSource and (frame!.node===at!.node or (frame!.path!=NULL and
+           frame!.correspondenceResult!=NULL and frame!.correspondenceResult!.position!=NULL and at!.node===frame!.correspondenceResult!.position!.node))){
+            reading!.demanded <- frame
+        }
+    }
+    me bool: fieldRuleOperand(our WorldRequest: request, our WorldFrame: frame, our WorldFieldBatch: batch) <- {
+        our infonView: syntax <- frame!.node!.pItem
+        our WorldPosition: state <- batch!.state
+        if(syntax!.cursorMode==cmTPrev or syntax!.cursorMode==cmTNext){
+            our WorldWalk: neighbour <- graph.neighbourWalk(request,state,syntax!.cursorMode==cmTPrev)
+            state <- graph.nextPosition(request,neighbour)
+            if(!walkReady(request,frame,neighbour)){return(false)}
+            if(state==NULL or state!.tail){frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Field recipe needs a represented temporal neighbour"; stopFrame(request,frame); return(false)}
+        }
+        our WorldPosition: source <- fieldAtSupport(request,frame,batch!.rule!.operands.at(syntax),state)
+        if(source==NULL){return(false)}
+        frame!.path!.source <- source; frame!.path!.returned <- true
+        return(true)
+    }
+    void: stageDemandedFields(our WorldRequest: request) <- {
+        if(request!.outcome!=worldReady or request!.readingSystem==NULL){return()}
+        withEach reading in request!.fieldReadings{
+            if(reading!.demanded==NULL or !request!.readingSystem!.values.containsKey(reading!.symbol) or
+               request!.edits.containsKey(reading!.at!.node!.pItem)){continue()}
+            our WorldFrame: value <- projectFrame(request,reading!.demanded)
+            request!.readingSystem!.resolve(value!.facts); value!.inferredReading <- true
+            if(value!.facts.hasValue and !stageOccurrence(request,reading!.at,value)){return()}
+        }
+    }
+    void: startFieldBatch(our WorldRequest: request, our WorldFieldBatch: batch) <- {
+        our POV: key <- batch!.subject!.node
+        me List<our WorldFieldRule>: candidates
+        if(graph.fieldRules.containsKey(key)){withEach rule in graph.fieldRules.at(key)!.rules{candidates.append(rule)}}
+        if(request!.pendingFieldRules.containsKey(key)){withEach rule in request!.pendingFieldRules.at(key)!.rules{candidates.append(rule)}}
+        me Map<string,our WorldFieldRules>: users
+        withEach rule in candidates{
+            if(!graph.samePosition(rule!.target!.subject,batch!.subject)){continue()}
+            withEach role in rule!.roles{
+                if(!users.containsKey(role)){our WorldFieldRules:: list; users.insert(role,list)}
+                users.at(role)!.rules.append(rule)
+            }
+        }
+        me List<string>: pending
+        withEach role in batch!.roles{pending.append(role)}
+        me Set<our WorldFieldRule>: included
+        while(!pending.isEmpty()){
+            me string: role <- pending.popLast()
+            if(!users.containsKey(role)){continue()}
+            withEach rule in users.at(role)!.rules{
+                if(included.contains(rule)){continue()}
+                included.insert(rule); batch!.rules.append(rule)
+                withEach other in rule!.roles{
+                    if(!batch!.roles.contains(other)){batch!.roles.insert(other); pending.append(other)}
+                }
+            }
+        }
+        Allocate(batch!.walk); batch!.walk!.push(batch!.subject)
+        if(batch!.rules.isEmpty() or batch!.singleState==NULL or batch!.multipleStates or batch!.singleState!.sparseMember){return()}
+        me int64: prefix <- 0
+        withEach rule in batch!.rules{
+            if(rule!.neighbours){return()}
+            if(rule!.prefix>prefix){prefix <- rule!.prefix}
+        }
+        // Same-cell rules need only prove that this state lies past the
+        // authored prefix. Start at the witness and stop at that bound.
+        batch!.local <- true; batch!.state <- batch!.singleState; batch!.ordinal <- 1
+        our WorldWalk: before <- graph.neighbourWalk(request,batch!.state,true)
+        while(batch!.ordinal<=prefix){
+            our WorldPosition: previous <- graph.nextPosition(request,before)
+            if(before!.outcome!=worldReady or before!.requestedLayout!=NULL or (previous!=NULL and previous!.tail)){
+                batch!.local <- false; batch!.state <- NULL; batch!.ordinal <- 0; return()
+            }
+            if(previous==NULL){break()}
+            batch!.ordinal <+- 1
+        }
+        request!.fieldConstraintStates <+- 1
+    }
+    me bool: requestFieldEquations(our WorldRequest: request) <- {
+        if(request!.root!.referenceOnly or request!.root!.headerOnly or request!.root!.facts.outcome!=worldReady){return(false)}
+        if(!request!.fieldReadsPrepared){
+            request!.fieldReadsPrepared <- true
+            if(request!.hasInlineFieldRules){
+                // A discarded candidate cannot introduce a premise. Inspect
+                // the same accepted results and edits used by exact settlement.
+                our WorldReadingSystem:: accepted
+                if(!graph.collectRequiredReadings(request,accepted)){return(false)}
+                withEach proof in accepted!.proofs{if(proof!.fieldRule!=NULL){requireFieldRule(request,proof!.fieldRule,false)}}
+            }
+            if(!request!.pendingFieldRules.isEmpty()){withEach previous in request!.earlyFieldReads{noteFieldReading(request,previous)}}
+            request!.earlyFieldReads.clear()
+        }
+        while(true){
+            our WorldFieldBatch: batch <- request!.fieldBatch
+            if(batch==NULL){
+                if(request!.fieldQueue.isEmpty()){return(false)}
+                batch <- request!.fieldQueue.popLast()
+                startFieldBatch(request,batch); request!.fieldBatch <- batch
+                if(batch!.rules.isEmpty()){request!.fieldBatch <- NULL; continue()}
+            }
+            if(batch!.left!=NULL){
+                if(!batch!.left!.finished){request!.ready.append(batch!.left); return(true)}
+                if(!batch!.right!.finished){request!.ready.append(batch!.right); return(true)}
+                bindFieldReading(request,batch!.left,batch!.field,batch!.subject)
+                me WorldScalar: left <- batch!.left!.facts
+                me WorldScalar: right <- batch!.right!.facts
+                if(left.outcome!=worldReady or right.outcome!=worldReady){
+                    if(left.outcome==worldReady){left <- right}
+                    request!.outcome <- left.outcome; request!.detail <- left.detail; return(false)
+                }
+                if((left.overlay!=NUM and left.readingSource==NULL) or (right.overlay!=NUM and right.readingSource==NULL)){
+                    request!.outcome <- worldPartial; request!.detail <- "Field relationship needs numeric readings"; return(false)
+                }
+                our POV:: equality{951}
+                me WorldScalar: checked <- graph.mergeReadings(request,left,right,equality,false,true)
+                if(checked.outcome!=worldReady){request!.outcome <- checked.outcome; request!.detail <- checked.detail; return(false)}
+                if(checked.pendingChecks!=NULL or checked.needsEvidence){
+                    request!.outcome <- worldPartial; request!.detail <- "Field equation retains a scalar check"; return(false)
+                }
+                // These independently required rows are already in support
+                // order. Keep a flat list for collection and release.
+                if(checked.readingProof!=NULL){request!.fieldProofs.append(checked.readingProof)}
+                request!.fieldConstraintRows <+- 1; batch!.left <- NULL; batch!.right <- NULL
+            }
+            if(batch!.state==NULL or batch!.nextRule==batch!.rules.size()){
+                if(batch!.local){request!.fieldBatch <- NULL; continue()}
+                batch!.state <- graph.nextPosition(request,batch!.walk)
+                if(!walkReady(request,request!.root,batch!.walk)){return(!request!.ready.isEmpty() and request!.outcome==worldReady)}
+                if(batch!.state==NULL){request!.fieldBatch <- NULL; continue()}
+                if(batch!.state!.tail){request!.outcome <- worldPartial; request!.detail <- "Coupled field evidence needs a represented endpoint"; return(false)}
+                batch!.ordinal <+- 1; request!.fieldConstraintStates <+- 1; batch!.nextRule <- 0
+            }
+            our WorldFieldRule: rule <- batch!.rules[batch!.nextRule]
+            if(batch!.ordinal<=rule!.prefix){batch!.nextRule <+- 1; continue()}
+            our WorldPosition: view <- graph.fieldViewPosition(rule!.target)
+            our WorldPosition: field <- fieldAtSupport(request,request!.root,view,batch!.state)
+            if(field==NULL){return(false)}
+            batch!.nextRule <+- 1; batch!.field <- field; batch!.rule <- rule
+            batch!.left <- makeFrame(request,field!.node,field)
+            // An expression's cursor is the original field in its containing
+            // state. Keep the declaration's lexical syntax separate from it.
+            our POV:: recipe{951}; recipe!.pItem <- rule!.recipe
+            batch!.right <- makeFrame(request,recipe); batch!.right!.navigation <- field
+            batch!.right!.templateContext <- true; batch!.right!.constraintSource <- true
+            if(batch!.left!.finished){noteFieldReading(request,batch!.left)}
+        }
+        return(false)
+    }
+}

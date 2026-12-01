@@ -6183,3 +6183,35 @@ source repetition occurrence. A checked write needs an actual writable field.
 Plain data, an absent field, an open-ended state shape, competing declarations
 and an independently timed field do not establish this correspondence. Stage 4
 covers applying coupled constraints among these histories.
+
+## D140. Apply a field-history listSpec at its original state
+
+A named field history can give an embedded suffix its own required listSpec.
+Its outer listSpec identifies the source role under D139. An explicit prefix
+of independent cells delimits the suffix. The first backward difference can
+therefore start at the second state and the second difference at the third.
+The model supplies every boundary observation.
+
+When the name resolves, check the subject, fixed scalar roles and lexical
+bindings. Retain the recipe and its current, preceding or following field
+references. At a demanded occurrence the evaluator follows those references
+from the original state, including across embedded temporal storage. A reading
+or a later observation through either representation uses the same qualified
+operand. The ordinary numeric evaluator checks the instantiated expression.
+The exact reading solver checks all connected equations before publication.
+
+An earlier implementation picked pivots by allocation order. A new equation
+could then rewrite every earlier row in the connected difference chain.
+Processing field equations in support order and preferring a pivot at the
+latest participating support keeps the earlier free coordinates available for
+an interior anchor. This changes elimination order only. The fixed-width
+scaling tests measure coefficient visits as well as graph work. Arbitrary
+systems can still become dense.
+
+Naming or counting a field view can leave every reading symbolic. For an
+isolated demand governed only by same-cell rules, the checked position and a
+bounded look behind it establish applicability. For coupled neighbouring roles,
+a request walks the connected rules over the represented subject once. Temporary
+equations may involve many cells. Only demanded readings and explicit writes
+can change the original model. An open endpoint can leave a nonlocal inference
+partial.
