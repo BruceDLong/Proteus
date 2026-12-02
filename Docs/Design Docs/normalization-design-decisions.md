@@ -6264,3 +6264,9 @@ tests triangle depth per pixel because two intersecting meshes, such as a
 shaft and its cap, cannot be ordered correctly as whole meshes. CLIP writes
 the PNG before reporting its path and uses the existing length-specified
 binary string with CRC-32C for optional byte transport.
+
+The ChatGPT connector returns the saved PNG as a named binary MCP resource.
+It reads the file on the workstation and verifies its size and content hash
+before attaching it. Only the reference and file metadata cross the local
+WebSocket, so attaching a PNG does not consume the WebSocket reply budget.
+Clients can read the resource again using its content-addressed URI.

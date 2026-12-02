@@ -2,15 +2,26 @@
 
 import asyncio
 import base64
+import hashlib
 import json
-from typing import Any, Literal
+import os
+import re
+import stat
+from pathlib import Path
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
-from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from mcp.types import (
+    BlobResourceContents, CallToolResult, EmbeddedResource, TextContent, ToolAnnotations,
+)
+from pydantic import AnyUrl
 from websockets.asyncio.client import connect
 
 
 CLIP_URL = "ws://127.0.0.1:7681/"
+DEFAULT_RENDER_DIR = Path(__file__).resolve().parents[1] / "LocalBuild" / "renders"
+RENDER_DIR = Path(os.environ.get("CLIP_RENDER_DIR", DEFAULT_RENDER_DIR)).resolve()
+PNG = "image/png"
 server = FastMCP("Proteus CLIP", host="127.0.0.1", port=7682,
                  stateless_http=True, json_response=True)
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -24,26 +35,21 @@ async def request(message: str) -> dict[str, Any]:
         return json.loads(await asyncio.wait_for(socket.recv(), timeout=90))
 
 
-def crc32c_byte(value: int) -> int:
-    for _ in range(8):
-        value = (value >> 1) ^ (0x82F63B78 if value & 1 else 0)
-    return value
-
-
-CRC32C = tuple(map(crc32c_byte, range(256)))
-
-
-def png_from_packet(encoded: str, size: int) -> bytes:
-    packet = base64.b64decode(encoded, validate=True)
-    header, _, body = packet.partition(b"\n")
-    png = body[:size]
-    checksum = 0xFFFFFFFF
-    for byte in png:
-        checksum = CRC32C[(checksum ^ byte) & 255] ^ (checksum >> 8)
-    trailer = b"\n'''" + f"{checksum ^ 0xFFFFFFFF:08x}".encode("ascii")
-    if (header != b"'''" + str(size).encode("ascii") or body[size:] != trailer
-            or not png.startswith(b"\x89PNG\r\n\x1a\n")):
-        raise ValueError("CLIP returned an invalid PNG packet")
+@server.resource("clip://renders/{digest}/{filename}", mime_type=PNG)
+def read_render(digest: str, filename: str) -> bytes:
+    """Read a saved CLIP image by its verified content hash."""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Invalid render identifier")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.png", filename):
+        raise ValueError("Invalid render filename")
+    path = RENDER_DIR / f"{digest}.png"
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Expected a render file")
+        png = stream.read()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(png).hexdigest() != digest:
+        raise ValueError("Saved PNG does not match its render identifier")
     return png
 
 
@@ -70,25 +76,37 @@ async def evaluate_proteus(source: str, model: str | None = None) -> dict[str, A
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                          idempotentHint=True, openWorldHint=False))
-async def render_proteus(reference: str, model: str | None = None,
-                         output: Literal["image", "file", "packet"] = "image") -> CallToolResult:
-    """Render a Proteus reference or expression and save a PNG on the workstation.
+async def render_proteus(reference: str, model: str | None = None) -> CallToolResult:
+    """Render a Proteus reference or expression and return the PNG file as an attachment.
 
-    Choose image for a visible PNG, file for its path and size, or packet for
-    the base64-encoded length-specified binary Proteus string. Select a public
-    model ID to resolve a reference in that model.
+    Select a public model ID to resolve a reference in that model. Render errors
+    return diagnostics.
     """
-    command = ":render" if output == "file" else ":render --packet"
-    reply = await request(with_model(f"{command}\n{reference}", model))
+    if reference.split(maxsplit=1)[:1] == ["--packet"]:
+        raise ValueError("Pass the Proteus reference directly to render_proteus")
+    reply = await request(with_model(f":render\n{reference}", model))
     content = []
-    if reply["status"] == "complete" and output == "image":
+    if reply["status"] == "complete":
         info = reply["result"]
-        png = png_from_packet(info.pop("packet_base64"), info["bytes"])
-        content.append(ImageContent(type="image", mimeType="image/png",
-                                    data=base64.b64encode(png).decode("ascii")))
+        path = Path(info["path"])
+        name = re.fullmatch(r"[#%]?([A-Za-z][A-Za-z0-9_-]{0,63})(?:\([^()\n]*\))?", reference.strip())
+        filename = (name[1] if name else "proteus-render") + ".png"
+        try:
+            if path.parent != RENDER_DIR or path.suffix != ".png" or info["mime_type"] != PNG:
+                raise ValueError("Unexpected CLIP render location or type")
+            png = await asyncio.to_thread(read_render, path.stem, filename)
+            if len(png) != info["bytes"]:
+                raise ValueError("Saved PNG size differs from the render result")
+        except (OSError, ValueError) as error:
+            reply = {"status": "error", "result": None, "diagnostics": [f"Cannot attach the PNG: {error}"]}
+        else:
+            uri = f"clip://renders/{path.stem}/{filename}"
+            content.append(EmbeddedResource(type="resource", resource=BlobResourceContents(
+                uri=AnyUrl(uri), mimeType=PNG, blob=base64.b64encode(png).decode("ascii"))))
+            reply["result"] = {"filename": filename, "mime_type": PNG, "bytes": len(png),
+                               "kind": info["kind"], "uri": uri}
     content.append(TextContent(type="text", text=json.dumps(reply)))
-    return CallToolResult(content=content, structuredContent=reply,
-                          isError=reply["status"] != "complete")
+    return CallToolResult(content=content, structuredContent=reply, isError=reply["status"] != "complete")
 
 
 @server.tool(annotations=read_only)

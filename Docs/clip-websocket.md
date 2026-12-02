@@ -130,9 +130,18 @@ LocalBuild/clip-mcp-venv/bin/python -m pip install 'mcp>=1.30,<2' 'websockets>=1
 LocalBuild/clip-mcp-venv/bin/python Examples/clip_websocket_mcp.py
 ```
 
-The tools are `evaluate_proteus(source, model=None)`, `engine_info()`, `list_models()`, and `render_proteus(reference, model=None, output="image")`.
-The render tool returns a displayable PNG by default. Choose `output="file"`
-for metadata only or `output="packet"` for the encoded Proteus string.
+The tools are `evaluate_proteus(source, model=None)`, `engine_info()`,
+`list_models()`, and `render_proteus(reference, model=None)`.
+For example, ask ChatGPT to **render #rubix-core from KernelKB.pr and attach
+the PNG**. On success the tool includes the original PNG as a named binary
+MCP resource, together with its filename, MIME type, byte count and render
+kind. MCP clients can also retrieve the same file with `resources/read` at
+the returned `clip://renders/…` URI. A failed render returns diagnostics.
+
+The adapter reads the saved file from CLIP’s render directory on the
+workstation. It defaults to `LocalBuild/renders`. Set `CLIP_RENDER_DIR` if
+the WebSocket service uses a different working directory.
+
 Here is a local HTTP request to evaluate one infon.
 
 ```sh
