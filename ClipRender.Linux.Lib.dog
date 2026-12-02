@@ -1,0 +1,359 @@
+requirements = [[tagOneOf, Platform, [Linux]]]
+featuresNeeded = [Render3D]
+interface = {provides=[clipRender_implementation] libFiles=[`pkg-config --libs --cflags pangocairo`] headers=[filesystem, array, unistd.h, pango/pangocairo.h]}
+
+// Render3D's drawing surface. Cairo can rasterize without initializing a GUI.
+struct GUI_ctxt: wraps=cairo_t ownerMe=their {
+    void: moveTo(me double: x, me double: y) <- <%!cairo_move_to(%0,%1,%2)%>
+    void: lineTo(me double: x, me double: y) <- <%!cairo_line_to(%0,%1,%2)%>
+    void: strokeNow() <- <%!cairo_stroke(%0)%>
+    void: fillNow() <- <%!cairo_fill(%0)%>
+    void: setColor(me cdColor: color) <- <%!cairo_set_source_rgba(%0,%1.red/255.0,%1.green/255.0,%1.blue/255.0,%1.alpha/255.0)%>
+}
+
+struct ClipScene {
+    their Agent: agent
+    our WorldSession: session
+    me Map<our POV, our POV>: views
+    me string: error
+
+    // Use scene-owned occurrences for deferred fields, as in Slipstream's SceneModel.
+    our POV: view(our POV: source) <- {
+        if(source==NULL){return(NULL)}
+        if(views.containsKey(source)){return(views.at(source))}
+        our POV:: staged{950}; Allocate(staged!.pItem)
+        our WorldRequest: request <- agent!.worldManager.materialize(session,source,staged,
+            agent!.getLocaleBaseName(),agent!.world,agent!.identityRegistry,true)
+        if(request!.publications==0){return(NULL)}
+        staged!.worldContext <- agent!.worldManager.graph.occurrencePath(source)
+        views.insert(source,staged)
+        return(staged)
+    }
+    our POV: field(our POV: source, me string: name) <- {
+        if(source==NULL){return(NULL)}
+        return(view(source!.pItem!.fetchField(name)))
+    }
+    me bool: numeric(our POV: value) <- {
+        return(value!=NULL and value!.pItem!.value!.overlayType==NUM and value!.pItem!.value!.evalMode==emLiteral)
+    }
+    me double: coordinate(our POV: source, me string: name) <- {
+        our POV: value <- field(source,name)
+        if(numeric(value)){return(value!.pItem!.fetchDouble())}
+        if(error==""){error <- "Missing numeric geometry field: "+name}
+        return(0)
+    }
+    me bool: unknownAxis(our POV: record, me string: name) <- {
+        our POV: axis <- field(record,name)
+        if(axis==NULL and record!=NULL){axis <- record!.pItem!.fetchField(name)}
+        return(axis!=NULL and axis!.pItem!.value!.evalMode==emUnknown)
+    }
+    me bool: unknownAxes(our POV: record, me string: x, me string: y, me string: z) <- {
+        return(unknownAxis(record,x) and unknownAxis(record,y) and unknownAxis(record,z))
+    }
+    me cdColor: color(our POV: paint) <- {
+        our POV: sat <- field(paint,"saturation")
+        our POV: level <- field(paint,"brightness")
+        if(numeric(sat) and numeric(level) and sat!.pItem!.fetchDouble()==0){
+            me int: grey <- max(0.0,min(1.0,level!.pItem!.fetchDouble()))*255.0+0.5
+            return(cdColor(grey,grey,grey,255))
+        }
+        our POV: hue <- field(paint,"hue")
+        if(numeric(hue)){
+            switch(hue!.pItem!.fetchInt()){
+                case 0:{return(Styler.Red)} case 4:{return(Styler.Blue)}
+                case 30:{return(Styler.Orange)} case 55:{return(Styler.Yellow)}
+                case 110:{return(Styler.Green)} case 185:{return(Styler.Cyan)}
+                case 160:{return(Styler.Purple)} case 300:{return(Styler.Magenta)}
+            }
+        }
+        return(Styler.Pink)
+    }
+    me string: primitive(me string: name) <- {
+        if(name=="cube" or name=="tube" or name=="cylinder"){return(name)}
+        if(name.size()>4 and name.subStr(name.size()-4)=="cube"){return("colorcube")}
+        return("")
+    }
+    void: cubeSides(our Mesh: mesh, our POV: source, me cdColor: base) <- {
+        me List<int>: faceTriangles <- [8,0,2,10,4,6]
+        withEach triangle in faceTriangles{mesh!.tris[triangle].setColor(base)}
+        our POV: item <- source!.pItem!.value!.items.head
+        while(item!=NULL){
+            our infonView: spec <- item!.pItem!.value!.listSpec
+            if(spec!=NULL and spec!.getTypeStr()=="side"){
+                our POV: sides <- view(item)
+                if(sides==NULL){return()}
+                our POV: side <- sides!.pItem!.value!.items.head
+                withEach triangle in faceTriangles{
+                    if(side==NULL){break()}
+                    me cdColor: faceColor <- color(field(view(side),"color"))
+                    mesh!.tris[triangle].setColor(faceColor)
+                    side <- side!.next
+                }
+                return()
+            }
+            item <- item!.next
+        }
+    }
+    our Thing3D: object(our POV: source, me int: depth) <- {
+        if(error!="" or source==NULL or source!.pItem!.itmMode==mWordDefn){return(NULL)}
+        if(depth>128){error <- "Scene exceeds 128 nested groups"; return(NULL)}
+        me string: declaredShape
+        // A quoted model is a value containing its description. Materialize a
+        // scene-owned copy so reading #model never changes the template.
+        if(source!.pItem!.templateModel!=NULL){
+            if(source!.pItem!.templateDefinition!=NULL){declaredShape <- primitive(source!.pItem!.templateDefinition!.defWord)}
+            our POV:: description{950}; Allocate(description!.pItem)
+            agent!.worldManager.graph.copyDescription(description,source!.pItem!.templateModel,true)
+            description!.worldContext <- agent!.worldManager.graph.occurrencePath(source)
+            source <- description
+        }
+        me string: shape <- primitive(source!.pItem!.getTypeStr())
+        if(shape==""){shape <- declaredShape}
+        if(shape==""){
+            withEach declared in source!.pItem!.addedTypes{
+                shape <- primitive(declared!.typeID()); if(shape!=""){break()}
+            }
+        }
+        our POV: pose <- source!.pItem!.fetchField("thing")
+        our Thing3D:: result
+        if(shape!=""){
+            our POV: paint <- field(source,"base-color")
+            if(paint==NULL){paint <- field(source,"color")}
+            if(paint==NULL){paint <- field(view(pose),"color")}
+            result!.color <- color(paint)
+            our Mesh:: mesh
+            if(shape=="cube" or shape=="colorcube"){
+                me float: size <- 2; if(shape=="colorcube"){size <- 1}
+                meshGenerator.generateMesh(mesh,"cube",size,0)
+            }else if(shape=="tube"){
+                me double: length <- coordinate(source,"length")
+                me double: radius <- coordinate(source,"diameter")/2.0
+                me double: gauge <- coordinate(source,"gauge")
+                if(error!=""){return(NULL)}
+                if(length<=0 or gauge<=0 or gauge>=radius){
+                    error <- "Tube requires positive length and wall thickness smaller than its radius"; return(NULL)
+                }
+                meshGenerator.genTube(mesh,length,radius,radius,gauge,20,true)
+            }else{meshGenerator.genCylinder(mesh,1.56,0.07,0.07,20,true,true)}
+            mesh!.tris[0].setColor(result!.color)
+            if(shape=="colorcube"){cubeSides(mesh,source,result!.color)}
+            result!.meshes.append(mesh)
+        }else{
+            our POV: parts <- source!.pItem!.fetchField("parts")
+            our POV: child <- source!.pItem!.value!.items.head
+            if(parts!=NULL){
+                parts <- view(parts)
+                if(parts==NULL){error <- "Assembly parts are unresolved"; return(NULL)}
+                child <- parts!.pItem!.value!.items.head
+            }
+            while(child!=NULL and error==""){
+                if(child!.pItem!.itmMode!=mWordDefn){
+                    our POV: member <- view(child)
+                    if(member!=NULL){
+                        our Thing3D: part <- object(member,depth+1)
+                        if(part!=NULL){result!.addPart(part)}
+                    }else if(parts!=NULL or primitive(child!.pItem!.getTypeStr())!=""){error <- "Assembly part is unresolved"}
+                }
+                child <- child!.next
+            }
+        }
+        if(result!.parts.isEmpty() and result!.meshes.isEmpty()){return(NULL)}
+        if(pose!=NULL){
+            pose <- view(pose)
+            our POV: loc <- field(pose,"location"); our POV: rot <- field(pose,"orientation")
+            // A wholly unplaced model is viewed in its own coordinate frame.
+            // Its parts still need the individual poses locating them within it.
+            if(!(depth==0 and unknownAxes(loc,"xloc","yloc","zloc") and unknownAxes(rot,"xrot","yrot","zrot"))){
+                result!.setLocation(coordinate(loc,"xloc"),coordinate(loc,"yloc"),coordinate(loc,"zloc"))
+                result!.rotateX(coordinate(rot,"xrot")); result!.rotateY(coordinate(rot,"yrot")); result!.rotateZ(coordinate(rot,"zrot"))
+            }
+            if(error!=""){return(NULL)}
+        }
+        result!.calcThingMatx(mat4ID)
+        return(result)
+    }
+}
+
+// Intersecting caps and shafts require per-pixel depth even within one mesh.
+// The distance reciprocal interpolates linearly after perspective projection.
+struct ClipDepthBuffer {
+    me List<float>: depth
+    me bool: painted
+    void: clear(me int: width, me int: height) <- <%{ depth.assign(width*height, 0.0f); }%>
+    void: fill(their GUI_ctxt: cr, their Triangle3D: tri, me cdColor: color, their Window3D: window) <- <%{
+        const int width = window->windowWidth3D, height = window->windowHeight3D;
+        auto project = [&](const Vec3D& v) {
+            const double inverseZ = 1.0 / v.z;
+            return std::array<double,3>{(1 + v.x * window->matProj.m00 * inverseZ) * width / 2,
+                (1 + v.y * window->matProj.m11 * inverseZ) * height / 2, inverseZ};
+        };
+        auto a = project(tri->p1), b = project(tri->p2), c = project(tri->p3);
+        auto edge = [](const auto& p, const auto& q, double x, double y) {
+            return (q[0]-p[0])*(y-p[1]) - (q[1]-p[1])*(x-p[0]);
+        };
+        double area = edge(a,b,c[0],c[1]);
+        if (!std::isfinite(area) || std::abs(area) < 1e-10) return;
+        int x0 = std::max(0, int(std::floor(std::min({a[0], b[0], c[0]}))));
+        int x1 = std::min(width-1, int(std::ceil(std::max({a[0], b[0], c[0]}))));
+        int y0 = std::max(0, int(std::floor(std::min({a[1], b[1], c[1]}))));
+        int y1 = std::min(height-1, int(std::ceil(std::max({a[1], b[1], c[1]}))));
+        auto *surface = cairo_get_target(cr);
+        auto *data = cairo_image_surface_get_data(surface);
+        auto stride = cairo_image_surface_get_stride(surface);
+        uint32_t pixel = (color.red << 16) | (color.green << 8) | color.blue;
+        for (int y=y0; y<=y1; ++y) {
+            auto *row = reinterpret_cast<uint32_t*>(data + y*stride);
+            for (int x=x0; x<=x1; ++x) {
+                double wa = edge(b,c,x+0.5,y+0.5)/area, wb = edge(c,a,x+0.5,y+0.5)/area;
+                double wc = 1-wa-wb;
+                if (wa < -1e-10 || wb < -1e-10 || wc < -1e-10) continue;
+                float z = wa*a[2] + wb*b[2] + wc*c[2];
+                auto& nearest = depth[y*width+x];
+                if (z > nearest) {nearest=z; row[x]=pixel; painted=true;}
+            }
+        }
+    }%>
+}
+
+// Fit the transformed vertices, including parts translated away from the origin.
+struct ClipSceneBounds {
+    me bool: initialized
+    me Vec3D: low
+    me Vec3D: high
+    me bool: finiteExtent(me float: extent) <- <%{ return std::isfinite(extent) && extent > 0 && std::isfinite(5.1f / extent); }%>
+    void: includePoint(their Vec3D: point) <- {
+        if(!initialized){low <- point; high <- point; initialized <- true; return()}
+        low.x <- min(low.x,point!.x); low.y <- min(low.y,point!.y); low.z <- min(low.z,point!.z)
+        high.x <- max(high.x,point!.x); high.y <- max(high.y,point!.y); high.z <- max(high.z,point!.z)
+    }
+    me bool: draw(our Thing3D: root, their GUI_ctxt: context, our Window3D: window) <- {
+        me Matrix4: yaw; yaw.makeRotationY(0.62)
+        me Matrix4: pitch; pitch.makeRotationX(-2.62)
+        me Matrix4: angle; angle.MultiplyMatrix(yaw,pitch)
+        me Multimap<me float, our Mesh: rangeIteration=logarithmic>: meshes
+        root!.preDraw(angle,0.0,meshes)
+        withEach mesh in meshes{
+            withEach tri in mesh!.tris{
+                me Triangle3D: transformed; matrixTimesTri(tri,transformed,mesh!.xForm)
+                includePoint(transformed.p1); includePoint(transformed.p2); includePoint(transformed.p3)
+            }
+        }
+        me Matrix4: center; center.makeTranslation(-high.x/2-low.x/2,-high.y/2-low.y/2,-high.z/2-low.z/2)
+        me Matrix4: centered; centered.MultiplyMatrix(angle,center)
+        me float: extent <- max((high.x-low.x)*window!.matProj.m00,(high.y-low.y)*window!.matProj.m11)+(high.z-low.z)
+        if(!finiteExtent(extent)){return(false)}
+        me float: zoom <- 5.1/extent
+        me Matrix4: scale; scale.makeScale(zoom,zoom,zoom)
+        me Matrix4: camera; camera.MultiplyMatrix(centered,scale)
+        meshes.clear(); root!.preDraw(camera,0.0,meshes)
+        me ClipDepthBuffer: buffer; buffer.clear(window!.windowWidth3D,window!.windowHeight3D)
+        me Vec3D: light{-0.35,-0.65,-0.8}; Vec_Normalise(light)
+        withEach mesh in meshes{
+            me cdColor: paint <- root!.color
+            withEach tri in mesh!.tris{
+                if(tri.setsColor){paint <- tri.color}
+                me Triangle3D: face; matrixTimesTri(tri,face,mesh!.xForm)
+                face.p1.z <+- 3.0; face.p2.z <+- 3.0; face.p3.z <+- 3.0
+                me Vec3D: normal; CalcTrianglesNorm(face,normal)
+                if(Vec_DotProduct(normal,face.p1)>=0){continue()}
+                me double: intensity <- Vec_DotProduct(normal,light)
+                me double: shade <- 0.38 + 0.62*max(0.0,intensity)
+                me cdColor: shaded{paint.red*shade,paint.green*shade,paint.blue*shade,255}
+                buffer.fill(context,face,shaded,window)
+            }
+        }
+        return(buffer.painted)
+    }
+}
+
+struct GLOBAL {
+    me bool: clipDrawScene(our Thing3D: root, their GUI_ctxt: context, me int: width, me int: height) <- {
+        our Window3D:: window; window!.setUpMatrixes(52.0,0,0,width,height)
+        me ClipSceneBounds: bounds; return(bounds.draw(root,context,window))
+    }
+    void: clipRasterize(our Thing3D: root, me string: label, their ClipRenderResult: result) <- <%{
+        using Surface = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
+        using Context = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+        using Layout = std::unique_ptr<PangoLayout, decltype(&g_object_unref)>;
+        Layout layout(nullptr, g_object_unref);
+        const int width = 640;
+        int height = 480;
+        if (!root) {
+            auto *fonts = pango_cairo_font_map_get_default();
+            auto *textContext = pango_font_map_create_context(fonts);
+            layout.reset(pango_layout_new(textContext));
+            g_object_unref(textContext);
+            auto *font = pango_font_description_from_string("Monospace 13");
+            pango_layout_set_font_description(layout.get(), font);
+            pango_font_description_free(font);
+            pango_layout_set_width(layout.get(), (width - 48) * PANGO_SCALE);
+            pango_layout_set_wrap(layout.get(), PANGO_WRAP_WORD_CHAR);
+            pango_layout_set_text(layout.get(), label.data(), label.size());
+            int textHeight;
+            pango_layout_get_pixel_size(layout.get(), nullptr, &textHeight);
+            if (textHeight > 4048) {result->error = "Infon text exceeds the PNG height limit"; return;}
+            height = std::max(80, textHeight + 48);
+        }
+        Surface surface(cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height), cairo_surface_destroy);
+        Context cr(cairo_create(surface.get()), cairo_destroy);
+        cairo_set_source_rgb(cr.get(), 0.96, 0.97, 0.98);
+        cairo_paint(cr.get());
+        if (root) {
+            // Supersample boundaries once after all occlusion tests.
+            Surface large(cairo_image_surface_create(CAIRO_FORMAT_RGB24, width*2, height*2), cairo_surface_destroy);
+            Context scene(cairo_create(large.get()), cairo_destroy);
+            if (cairo_status(scene.get()) != CAIRO_STATUS_SUCCESS) {result->error="Cannot allocate PNG surface"; return;}
+            cairo_set_source_rgb(scene.get(), 0.96, 0.97, 0.98);
+            cairo_paint(scene.get()); cairo_surface_flush(large.get());
+            if (!clipDrawScene(root, scene.get(), width*2, height*2)) {result->error="Scene geometry is outside the renderable range"; return;}
+            cairo_surface_mark_dirty(large.get());
+            cairo_scale(cr.get(), 0.5, 0.5);
+            cairo_set_source_surface(cr.get(), large.get(), 0, 0);
+            cairo_pattern_set_filter(cairo_get_source(cr.get()), CAIRO_FILTER_BILINEAR);
+            cairo_paint(cr.get());
+        } else {
+            cairo_set_source_rgb(cr.get(), 0.12, 0.15, 0.19);
+            cairo_move_to(cr.get(), 24, 24);
+            pango_cairo_show_layout(cr.get(), layout.get());
+        }
+        auto status = cairo_status(cr.get());
+        if (status == CAIRO_STATUS_SUCCESS) {
+            status = cairo_surface_write_to_png_stream(surface.get(),
+                [](void *dest, const unsigned char *bytes, unsigned n) {
+                    try { static_cast<std::string *>(dest)->append(reinterpret_cast<const char *>(bytes), n); }
+                    catch (...) { return CAIRO_STATUS_WRITE_ERROR; }
+                    return CAIRO_STATUS_SUCCESS;
+                }, &result->png);
+        }
+        if (status != CAIRO_STATUS_SUCCESS) {result->error = cairo_status_to_string(status); return;}
+        if (g_mkdir_with_parents("renders", 0700) < 0) {result->error = "Cannot create renders directory"; return;}
+        auto *digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+            reinterpret_cast<const guchar *>(result->png.data()), result->png.size());
+        auto filename = std::filesystem::absolute("renders") / (std::string(digest) + ".png");
+        g_free(digest);
+        GError *err = nullptr;
+        if (!g_file_set_contents_full(filename.c_str(), result->png.data(), result->png.size(),
+                G_FILE_SET_CONTENTS_CONSISTENT, 0600, &err)) {
+            result->error = err->message; g_error_free(err); return;
+        }
+        result->path = filename.string();
+    }%>
+    void: clipRenderPNG(their Agent: agent, our POV: source, me bool: complete, their ClipRenderResult: result) <- {
+        me string: label
+        our Thing3D: root
+        me ClipScene: scene; scene.agent <- agent; scene.session <- agent!.startSession()
+        // The interactive stream may publish while the command prompt is open.
+        // Finish reading model occurrences before rasterization or file I/O.
+        protect(agent!.worldManager.control!.mutex){
+            mat4ID.makeIdentity()
+            root <- scene.object(source,0)
+            if(scene.error=="" and root==NULL){
+                if(!complete){scene.error <- "Reference has no resolved geometry"}
+                else{result!.kind <- "text"; label <- toString(source!.pItem,ipmPacketSummary)}
+            }else if(root!=NULL){result!.kind <- "3d"}
+        }
+        agent!.endSession(scene.session)
+        if(scene.error!=""){result!.error <- scene.error; return()}
+        clipRasterize(root,label,result)
+    }
+}

@@ -14,20 +14,23 @@ Authors = "Bruce Long"
 Description = "CLIP - The Command Line Interface to Proteus"
 ProgramOrLibrary = "program"
 
-featuresNeeded = [Proteus, ClipPacketIO, ClipWebSocket, Unicode, Logger, BigNumbers, Threads, IOBuffer, List, GraphLogger]
+featuresNeeded = [Proteus, ClipPacketIO, ClipRender, ClipWebSocket, Unicode, Logger, BigNumbers, Threads, IOBuffer, List, GraphLogger]
 
 LicenseText = `This file is part of the "Proteus suite" All Rights Reserved.`
 
 runCode=`
     log("Clip started")
     CommandLineManager.processCmdLine(joinCmdStrings(argc, argv), false);
-    CommandLineManager.defineOption("Clip", "RunMode", "-m", "--mode", "load, stream, script, command, inspect, extract, or websocket.", "stream")
+    CommandLineManager.defineOption("Clip", "RunMode", "-m", "--mode", "load, stream, script, command, inspect, extract, render, or websocket.", "stream")
     CommandLineManager.defineOption("Clip", "listenPort", "-P", "--port", "WebSocket port on 127.0.0.1.", "7681")
     CommandLineManager.defineOption("Clip", "foundationFile", "-F", "--foundation", "The protected kernel file to load.", "file:///public/KernelKB.pr")
     CommandLineManager.defineOption("Clip", "worldFile", "-w", "--world", "The public world file to load.", "file:///public/PublicKB.pr")
     CommandLineManager.defineOption("Clip", "topFile", "-f", "--file", "Alias for --world.", "")
     CommandLineManager.defineOption("Clip", "inputFile", "-i", "--input", "Optional stream/script file to feed after loading.", "")
     CommandLineManager.defineOption("Clip", "wrapInput", "-p", "--wrap", "Wrap stream input in an open list: yes or no.", "yes")
+
+    CommandLineManager.defineOption("Clip", "reference", "-r", "--reference", "Proteus expression for render mode (default: stdin).", "")
+    CommandLineManager.defineOption("Clip", "returnPacket", "-b", "--packet", "Return PNG as a binary Proteus string: yes or no.", "no")
 
     me string: runMode <- CommandLineManager.getOption("Clip", "RunMode")
     me string: foundationFile <- CommandLineManager.getOption("Clip", "foundationFile")
@@ -43,7 +46,7 @@ runCode=`
 
 infonDumpMode='text'
 
-#define CLIP_RELEASE() <%"0.9"%>
+#define CLIP_RELEASE() <%"0.10"%>
 
 do ManageCmdLine(cmd)
 
@@ -193,8 +196,49 @@ struct ClipCore: inherits=ProteusCore{
         }
     }
 
+    our WorldRequest: resolveSource(me string: source, me bool: waitForStreams) <- {
+        me strBuf: input; input.initForString(source,"source")
+        me ProteusParser: parser
+        our infonView: item <- parse(parser,input)
+        if(item==NULL){return(NULL)}
+        me int64: end <- parser.parsedEnd
+        end <+- input.scrapeWSC(end)
+        if(input.getItrAt(end)!=NULL){
+            parser.setError("Unexpected input after the infon",end)
+            errorMesg <- parser.formattedError(); return(NULL)
+        }
+        our POV:: target{28}; target!.pItem <- item
+        our WorldRequest: request <- agent!.normalize(target)
+        if(waitForStreams){connectionMgr.waitForAllStreams()}
+        return(request)
+    }
+
+    me bool: renderReference(me string: source, me bool: sendPacket, me bool: single) <- {
+        if(source==""){clipDiagnostic("Expected a model or instance reference after :render"); return(false)}
+        our WorldRequest: request <- resolveSource(source,single)
+        if(request==NULL){clipDiagnostic(errorMesg); return(false)}
+        if(!request!.complete() and !(request!.status().outcome==worldPartial and request!.publications>0)){
+            me string: reason <- request!.error()
+            if(reason==""){reason <- "Reference has no resolved geometry"}
+            clipDiagnostic(reason); return(false)
+        }
+        me ClipRenderResult: image
+        clipRenderPNG(agent,request!.result(),request!.complete(),image)
+        if(image.error!=""){clipDiagnostic(image.error); return(false)}
+        me string: reply <- image.path+"\n"
+        if(sendPacket){clipDiagnostic("PNG saved to "+image.path); reply <- image.packet()+"\n"}
+        if(single){clipWriteRenderReply(reply)}else{clipWriteBytes(reply)}
+        return(true)
+    }
+    me bool: handleRenderCommand(me string: inputStr) <- {
+        me ClipRenderCommand: cmd
+        if(!cmd.parse(inputStr)){return(false)}
+        renderReference(cmd.source,cmd.sendPacket,false)
+        return(true)
+    }
+
     void: printHelp() <- {
-        print("Commands: quit, help, set KEY=VALUE, show KEY, :files, :query INFON, :close\n")
+        print("Commands: quit, help, set KEY=VALUE, show KEY, :files, :query INFON, :render [--packet] REFERENCE, :close\n")
     }
 
     void: runCommandLoop() <- {
@@ -208,7 +252,8 @@ struct ClipCore: inherits=ProteusCore{
             trimWS(inputStr)
             log("$: "+inputStr)
             if(inputStr=="quit"){break()}
-            else if(inputStr=="help"){printHelp()}
+            else if(inputStr=="help" or inputStr==":help"){printHelp()}
+            else if(handleRenderCommand(inputStr)){continue()}
             else if(startsWith(inputStr, "set")){extractSetting(inputStr)}
             else if(startsWith(inputStr, "show")){showSetting(inputStr)}
             else if(inputStr==""){continue()}
@@ -277,6 +322,7 @@ struct ClipCore: inherits=ProteusCore{
 
     me bool: handleStreamCommand(me string: inputStr, our InfonStream: inputStream, me bool: wrapInput) <- {
         if(inputStr=="help" or inputStr==":help"){printHelp(); return(true)}
+        if(handleRenderCommand(inputStr)){return(true)}
         if(inputStr==":files" or inputStr==":status"){connectionMgr.printLoadedStreams(); return(true)}
         if(startsWith(inputStr, ":query ")){
             me string: qry <- inputStr.subStr(7, inputStr.size()-7)
@@ -360,10 +406,28 @@ struct ClipCore: inherits=ProteusCore{
     }
     void: run(me string: runMode, me string: kernelSpec, me string: worldSpec, me string: inputSpec, me string: wrapSpec) <- {
         if(runMode=="inspect" or runMode=="extract"){runPacketTool(runMode,inputSpec); return()}
+        if(runMode=="render"){clipPrepareRenderOutput()}
         initClip()
         if(!loadBootstrap(kernelSpec, worldSpec)){
             print("BOOTSTRAP_FAILED\n")
             shutdown()
+            if(runMode=="render"){exit(1)}
+            return()
+        }
+        if(runMode=="render"){
+            setStreamingMode(false)
+            me string: ref <- CommandLineManager.getOption("Clip","reference")
+            if(ref=="" and !clipInputTerminal()){
+                me bool: failed <- false
+                while(!failed){
+                    me string: chunk <- clipInputChunk(failed)
+                    if(chunk==""){break()}
+                    ref <+- chunk
+                }
+                if(failed){clipDiagnostic("Failed reading render input"); shutdown(); exit(1)}
+            }
+            me bool: ok <- renderReference(ref,truthy(CommandLineManager.getOption("Clip","returnPacket")),true)
+            shutdown(); if(!ok){exit(1)}
             return()
         }
         if(clipInputTerminal()){our ClipPacketSink:: summaries; packetSink <- summaries}

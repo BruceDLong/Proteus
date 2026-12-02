@@ -36,6 +36,17 @@ struct GLOBAL {
         report.diagnose(message)
         return(report.json())
     }
+    me string: clipPacketBase64(me string: packet) <- <%{
+        auto *encoded = g_base64_encode(reinterpret_cast<const guchar *>(packet.data()),packet.size());
+        std::string result(encoded); g_free(encoded); return result;
+    }%>
+    me string: clipImageJSON(their ClipRenderResult: image, me bool: sendPacket) <- {
+        me int64: byteCount <- image!.png.size()
+        me string: json <- "{\"path\":"+clipJSONString(image!.path)+",\"kind\":"+clipJSONString(image!.kind)+
+            ",\"mime_type\":\"image/png\",\"bytes\":"+toString(byteCount)
+        if(sendPacket){json <+- ",\"packet_base64\":"+clipJSONString(clipPacketBase64(image!.packet()))}
+        return(json+"}")
+    }
     me string: clipBuildTime() <- <%{return __DATE__ " " __TIME__;}%>
     me string: clipBuildStatus() <- <%{
         namespace fs = std::filesystem;
@@ -46,7 +57,8 @@ struct GLOBAL {
         auto root = binary.parent_path().parent_path();
         if (ec || !fs::is_regular_file(root / "clip.dog", ec)) return "built_unchecked";
         std::vector<fs::path> inputs = {"clip.dog", "Proteus.Lib.dog", "ClipPacketIO.Lib.dog",
-                                       "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog"};
+                                       "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog",
+                                       "ClipRender.Lib.dog", "ClipRender.Linux.Lib.dog"};
         std::set<fs::path> seen;
         while (!inputs.empty()) {
             auto path = inputs.back(); inputs.pop_back();
@@ -121,7 +133,7 @@ struct GLOBAL {
 
     // The listener has no engine worker threads. Fork before starting an Agent
     // so a native error, timeout, or retained parse graph ends with this call.
-    me string: clipIsolatedEvaluation(me string: source, me string: modelName) <- <%{
+    me string: clipIsolatedEvaluation(me string: source, me string: modelName, me bool: render, me bool: sendPacket) <- <%{
         constexpr size_t maxReply = 1024 * 1024;
         int fds[2];
         if (pipe(fds)) return clipRequestError("Could not open evaluation pipe");
@@ -140,7 +152,7 @@ struct GLOBAL {
             }
             try {
                 std::string reply;
-                try { reply = clipEvaluateRequest(source, modelName); }
+                try { reply = clipEvaluateRequest(source, modelName, render, sendPacket); }
                 catch (const std::exception &error) { reply = clipRequestError(error.what()); }
                 if (reply.size() > maxReply) reply = clipRequestError("Result exceeds the 1 MiB reply limit");
                 size_t offset = 0;
@@ -207,25 +219,16 @@ struct ClipEvaluationCore: inherits=ClipCore {
         return(true)
     }
 
-    void: evaluateSource(me string: source, me string: modelName) <- {
+    void: evaluateSource(me string: source, me string: modelName, me bool: render, me bool: sendPacket) <- {
         initClip()
         setStreamingMode(false)
         evaluation.status <- "model_error"
         if((modelName=="KernelKB.pr" or modelName=="PublicKB.pr") and !loadEvaluationModel(agent!.kernel,"KernelKB.pr")){return()}
         if(modelName!="" and modelName!="KernelKB.pr" and !loadEvaluationModel(agent!.world,modelName)){return()}
 
-        me strBuf: input
-        input.initForString(source,"source")
-        me ProteusParser: parser
-        our infonView: item <- parse(parser,input)
         evaluation.status <- "syntax_error"
-        if(item==NULL){return()}
-        me int64: end <- parser.parsedEnd
-        end <+- input.scrapeWSC(end)
-        if(input.getItrAt(end)!=NULL){parser.setError("Unexpected input after the infon",end); return()}
-        our POV:: target{28}; target!.pItem <- item
-        our WorldRequest: request <- agent!.normalize(target)
-        connectionMgr.waitForAllStreams()
+        our WorldRequest: request <- resolveSource(source,true)
+        if(request==NULL){return()}
         me WorldStatus: state <- request!.status()
         switch(state.outcome){
             case worldReady:{evaluation.status <- "ready"}
@@ -238,6 +241,20 @@ struct ClipEvaluationCore: inherits=ClipCore {
             case worldError:{evaluation.status <- "error"}
         }
         if(state.detail!=""){evaluation.diagnose(state.detail)}
+        if(render){
+            if(request!.complete() or (state.outcome==worldPartial and request!.publications>0)){
+                me ClipRenderResult: image; clipRenderPNG(agent,request!.result(),request!.complete(),image)
+                if(image.error!=""){evaluation.status <- "error"; evaluation.diagnose(image.error)}
+                else{
+                    evaluation.status <- "complete"; evaluation.valueJSON <- clipImageJSON(image,sendPacket)
+                    if(sendPacket and evaluation.json().size()>1048576){
+                        evaluation.status <- "partial"; evaluation.valueJSON <- clipImageJSON(image,false)
+                        evaluation.diagnose("PNG saved. Its packet exceeds the 1 MiB reply limit")
+                    }
+                }
+            }else if(state.detail==""){evaluation.diagnose("Reference has no resolved geometry")}
+            return()
+        }
         if(!request!.failed() and state.outcome!=worldCancelled){
             evaluation.valueJSON <- clipJSONString(toString(request!.result()!.pItem,ipmPacketSummary))
         }
@@ -263,14 +280,19 @@ struct ClipSocketProtocol: inherits=webSocketProtocol {
             if(modelName=="" or !clipPublicModel("public/"+modelName)){return(clipRequestError("Unknown public model"))}
             message <- message.subStr(newline+1,message.size()-newline-1)
         }
-        return(clipIsolatedEvaluation(message,modelName))
+        me ClipRenderCommand: cmd
+        if(cmd.parse(message)){
+            if(cmd.source==""){return(clipRequestError("Expected a model or instance reference after :render"))}
+            return(clipIsolatedEvaluation(cmd.source,modelName,true,cmd.sendPacket))
+        }
+        return(clipIsolatedEvaluation(message,modelName,false,false))
     }
 }
 
 struct GLOBAL {
-    me string: clipEvaluateRequest(me string: source, me string: modelName) <- {
+    me string: clipEvaluateRequest(me string: source, me string: modelName, me bool: render, me bool: sendPacket) <- {
         me ClipEvaluationCore: worker
-        worker.evaluateSource(source,modelName)
+        worker.evaluateSource(source,modelName,render,sendPacket)
         worker.shutdown()
         return(worker.evaluation.json())
     }

@@ -1,8 +1,8 @@
 # CLIP WebSocket mode
 
 From the Proteus checkout on Linux, build CLIP with CodeDog commit `70ab5ea`
-or later for `webServer.serveRequests` and the system
-`libwebsockets-dev` package. Start the resulting executable from its asset
+or later for `webServer.serveRequests`. The Linux build uses
+`libwebsockets-dev` and `libpango1.0-dev` (Pango/Cairo) for headless PNG output. Start the resulting executable from its asset
 directory's parent.
 
 ```sh
@@ -40,6 +40,49 @@ From the checkout, run `tail -F LocalBuild/codeDog.log` to follow the service.
 | `:info` | Engine and CLIP versions, build status relative to the Proteus checkout, and the compile date/time embedded in the executable. |
 | `:models` | Sorted public model file IDs, or an empty array when no models are installed. |
 | `:model KernelKB.pr` followed by a newline and `turn-degrees(1/4)` | Evaluation in the selected model. The current public kernel gives `turn-degrees(1/4):90`. |
+| `:render cube:{}` | Save a PNG and return its absolute workstation path, byte count, MIME type and render kind (`3d` or `text`). |
+| `:render --packet cube:{}` | Save the same PNG and include its length-specified Proteus string in `result.packet_base64`. |
+
+### Render a model or instance
+
+Use a model reference such as `#rubix-core`, an individual reference such as
+`%Sample`, or a call or selection you would evaluate. Prefix
+the request with `:model <public ID>` and a newline to look up a reference in
+that model. For example, send the following as one WebSocket message.
+
+```text
+:model KernelKB.pr
+:render --packet #rubix-core
+```
+
+The workstation writes to `renders/` in CLIP's working directory. The PNG
+content determines the filename, so repeating a render reuses the path.
+3D snapshots use CodeDog’s Render3D meshes, local poses and nested parts.
+A tube takes its length, outside diameter and wall thickness (`gauge`) from
+the model. The camera fits the assembly in a 640×480 frame. Ordinary values
+are typeset as text. A missing required dimension or unresolved reference
+returns a diagnostic. A wholly unplaced top-level model is drawn in its own
+coordinate frame.
+
+In command mode or at the interactive stream prompt, enter
+`:render REFERENCE` or `:render --packet REFERENCE`. For a standalone
+command, run from the asset directory’s parent, for example:
+
+```sh
+./clip -m render -r 'rubix-cube-spindle(0,0,red,0)'
+./clip -m render -r 'rubix-cube-spindle(0,0,red,0)' --packet yes > spindle.pr
+./clip -m extract -i spindle.pr > spindle.png
+```
+
+Render mode also accepts the reference from standard input. Its standard
+output contains the path or the packet. Progress and diagnostics go to
+standard error. The binary Proteus string begins with three single quotes,
+the decimal PNG byte count and a newline, followed by the exact PNG bytes,
+a newline, three single quotes and the eight-digit CRC-32C. WebSocket JSON
+carries the whole packet as base64 so all bytes survive UTF-8 transport.
+If the encoded packet exceeds the reply limit, the result includes the saved
+path and a diagnostic.
+`clip -m extract` verifies the packet and writes the original PNG.
 
 Sending `_ = 7` produces this reply.
 
@@ -87,8 +130,10 @@ LocalBuild/clip-mcp-venv/bin/python -m pip install 'mcp>=1.30,<2' 'websockets>=1
 LocalBuild/clip-mcp-venv/bin/python Examples/clip_websocket_mcp.py
 ```
 
-The tools are `evaluate_proteus(source, model=None)`, `engine_info()`, and
-`list_models()`. Here is a local HTTP request to evaluate one infon.
+The tools are `evaluate_proteus(source, model=None)`, `engine_info()`, `list_models()`, and `render_proteus(reference, model=None, output="image")`.
+The render tool returns a displayable PNG by default. Choose `output="file"`
+for metadata only or `output="packet"` for the encoded Proteus string.
+Here is a local HTTP request to evaluate one infon.
 
 ```sh
 curl --noproxy '*' -sS http://127.0.0.1:7682/mcp \

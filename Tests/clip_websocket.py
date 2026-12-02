@@ -1,7 +1,9 @@
 """Run against the built CLIP binary using the Python websockets client."""
 import asyncio
+import base64
 import json
 import os
+import pty
 import re
 import shutil
 import signal
@@ -136,6 +138,92 @@ class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
                             await asyncio.wait_for(oversized.recv(), 2)
                     self.assertEqual((await request("_ = 7"))["result"], "7")
 
+    async def test_render_references_and_packets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            public = work / "assets" / "public"
+            public.mkdir(parents=True)
+            (public / "KernelKB.pr").write_text("{}")
+            (public / "PublicKB.pr").write_text("{cube:{color:{hue:0}}}")
+            (public / "shapes.pr").write_text("{#rig={cube:{color:{hue:0}}} #Sample=cube:{color:{hue:0}}}")
+            cli = work / "cli"
+            cli.mkdir()
+            (cli / "assets").symlink_to(work / "assets", target_is_directory=True)
+            async with serve(CLIP, work) as (ws, _, _):
+                async def render(command):
+                    await ws.send(command)
+                    return await receive(ws)
+
+                cmd = ":model PublicKB.pr\n:render"
+                reply = await render(cmd + " %W@[1]")
+                self.assertEqual(reply["status"], "complete", reply)
+                saved = reply["result"]
+                self.assertEqual(saved["kind"], "3d")
+                self.assertNotIn("packet_base64", saved)
+                image = Path(saved["path"]).read_bytes()
+                self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(saved["bytes"], len(image))
+
+                for ref in ("#rig", "%Sample"):
+                    named = await render(":model shapes.pr\n:render " + ref)
+                    self.assertEqual(named["result"], saved, named)
+
+                info = (await render(cmd + " --packet %W@[1]"))["result"]
+                packet = base64.b64decode(info["packet_base64"], validate=True)
+                self.assertEqual(info["path"], saved["path"])
+                extracted = subprocess.run([CLIP, "-m", "extract"], cwd=cli, input=packet,
+                                           capture_output=True, check=True, timeout=10)
+                self.assertEqual(extracted.stdout, image)
+
+                run = subprocess.run([CLIP, "-m", "render", "--packet", "yes"], cwd=cli,
+                                     input=b"%W@[1]\n", capture_output=True, check=True, timeout=10)
+                self.assertEqual(run.stdout, packet + b"\n")
+                local = subprocess.run([CLIP, "-m", "command"], cwd=cli, input=b":render %W@[1]\nquit\n",
+                                       capture_output=True, check=True, timeout=10)
+                self.assertIn(str(cli / "renders" / Path(saved["path"]).name).encode(), local.stdout)
+
+                # A stream command runs while its manual input stream is still open.
+                master, slave = pty.openpty()
+                try:
+                    with subprocess.Popen([CLIP, "-m", "stream"], cwd=cli, stdin=slave,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                        os.write(master, b":render %W@[1]\nquit\n")
+                        try:
+                            stdout, _ = proc.communicate(timeout=10)
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                                proc.communicate()
+                        self.assertIn(str(cli / "renders" / Path(saved["path"]).name).encode(), stdout)
+                finally:
+                    os.close(master)
+                    os.close(slave)
+
+                for source, kind in (("tube:{length:3 diameter:1 gauge:0.15}", "3d"),
+                                     ("cylinder:{}", "3d"), ("{parts:{cube:{} cylinder:{}}}", "3d"),
+                                     ("42", "text"), ("{thing:'note'}", "text")):
+                    with self.subTest(source=source):
+                        reply = await render(":render " + source)
+                        self.assertEqual(reply["status"], "complete", reply)
+                        self.assertEqual(reply["result"]["kind"], kind)
+                        self.assertNotEqual(Path(reply["result"]["path"]).read_bytes(), image)
+                # The cube completely encloses this blue tube, including both end caps.
+                occluded = await render(":render {parts:{cube:{color:{hue:0}} "
+                                        "tube:{length:0.8 diameter:0.4 gauge:0.05 color:{hue:4}}}}")
+                self.assertEqual(occluded["result"]["path"], saved["path"])
+                blue = await render(":render cube:{color:{hue:4}}")
+                self.assertNotEqual(blue["result"]["path"], saved["path"])
+                before = set((work / "renders").iterdir())
+                for source in ("", "%missing", "tube:{length:3 diameter:1 gauge:2}",
+                               "tube:{length:_ diameter:1 gauge:0.1}",
+                               "cube:{thing:{location:{xloc:'x' yloc:'y' zloc:'z'} "
+                               "orientation:{xrot:_ yrot:_ zrot:_}}}", "1 2"):
+                    with self.subTest(source=source):
+                        reply = await render(":render " + source)
+                        self.assertIsNone(reply["result"])
+                        self.assertTrue(reply["diagnostics"], reply)
+                self.assertEqual(set((work / "renders").iterdir()), before)
+
     async def test_build_status_for_relocated_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -149,7 +237,8 @@ class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await receive(ws))["build_status"], "built_unchecked")
                 # Reproduce a checkout modified after compilation without touching the real one.
                 for name in ("clip.dog", "Proteus.Lib.dog", "ClipPacketIO.Lib.dog",
-                             "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog"):
+                             "ClipWebSocket.Lib.dog", "ClipWebSocket.Linux.Lib.dog",
+                             "ClipRender.Lib.dog", "ClipRender.Linux.Lib.dog"):
                     path = root / name
                     path.write_text("#include Changed.dog\n" if name == "clip.dog" else "")
                     os.utime(path, (1, 1))

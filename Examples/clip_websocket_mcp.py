@@ -1,11 +1,12 @@
 """Expose the running local CLIP WebSocket to MCP clients over HTTP."""
 
 import asyncio
+import base64
 import json
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from websockets.asyncio.client import connect
 
 
@@ -23,6 +24,37 @@ async def request(message: str) -> dict[str, Any]:
         return json.loads(await asyncio.wait_for(socket.recv(), timeout=90))
 
 
+def crc32c_byte(value: int) -> int:
+    for _ in range(8):
+        value = (value >> 1) ^ (0x82F63B78 if value & 1 else 0)
+    return value
+
+
+CRC32C = tuple(map(crc32c_byte, range(256)))
+
+
+def png_from_packet(encoded: str, size: int) -> bytes:
+    packet = base64.b64decode(encoded, validate=True)
+    header, _, body = packet.partition(b"\n")
+    png = body[:size]
+    checksum = 0xFFFFFFFF
+    for byte in png:
+        checksum = CRC32C[(checksum ^ byte) & 255] ^ (checksum >> 8)
+    trailer = b"\n'''" + f"{checksum ^ 0xFFFFFFFF:08x}".encode("ascii")
+    if (header != b"'''" + str(size).encode("ascii") or body[size:] != trailer
+            or not png.startswith(b"\x89PNG\r\n\x1a\n")):
+        raise ValueError("CLIP returned an invalid PNG packet")
+    return png
+
+
+def with_model(message: str, model: str | None) -> str:
+    if model is None:
+        return message
+    if not model.strip() or "\n" in model or "\r" in model:
+        raise ValueError("Pass one model ID from list_models")
+    return f":model {model}\n{message}"
+
+
 @server.tool(annotations=read_only)
 async def evaluate_proteus(source: str, model: str | None = None) -> dict[str, Any]:
     """Evaluate one Proteus infon. Return the engine status, result and diagnostics.
@@ -30,13 +62,33 @@ async def evaluate_proteus(source: str, model: str | None = None) -> dict[str, A
     By default the world is empty. Pass a public model ID from list_models
     to load that model for this evaluation. Each call starts fresh.
     """
-    if model is not None:
-        if not model.strip() or "\n" in model or "\r" in model:
-            raise ValueError("Pass one model ID from list_models")
-        return await request(f":model {model}\n{source}")
-    if source in {":info", ":models"} or source.startswith(":model "):
+    words = source.split(maxsplit=1)
+    if words and words[0] in {":render", ":model", ":info", ":models"}:
         raise ValueError("Use the corresponding MCP tool or the model argument")
-    return await request(source)
+    return await request(with_model(source, model))
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                         idempotentHint=True, openWorldHint=False))
+async def render_proteus(reference: str, model: str | None = None,
+                         output: Literal["image", "file", "packet"] = "image") -> CallToolResult:
+    """Render a Proteus reference or expression and save a PNG on the workstation.
+
+    Choose image for a visible PNG, file for its path and size, or packet for
+    the base64-encoded length-specified binary Proteus string. Select a public
+    model ID to resolve a reference in that model.
+    """
+    command = ":render" if output == "file" else ":render --packet"
+    reply = await request(with_model(f"{command}\n{reference}", model))
+    content = []
+    if reply["status"] == "complete" and output == "image":
+        info = reply["result"]
+        png = png_from_packet(info.pop("packet_base64"), info["bytes"])
+        content.append(ImageContent(type="image", mimeType="image/png",
+                                    data=base64.b64encode(png).decode("ascii")))
+    content.append(TextContent(type="text", text=json.dumps(reply)))
+    return CallToolResult(content=content, structuredContent=reply,
+                          isError=reply["status"] != "complete")
 
 
 @server.tool(annotations=read_only)

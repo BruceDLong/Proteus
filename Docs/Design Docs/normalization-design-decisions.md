@@ -6247,3 +6247,20 @@ numbered 562, 2,242 and 8,962. A separate selected-member test leaves an
 invalid sibling untouched. Original operand and publication checks also
 cover independent inputs to a constant mapping and conflicting observations
 of a repeated argument.
+
+## D142. Render a model reference in CLIP
+
+A render command resolves its reference in the caller's selected world. The
+renderer reads geometry from the resulting occurrence and materializes deferred
+parts and fields in a scene-owned session, following Slipstream's display path.
+A partly known model can produce an image when its required geometry is known.
+An unplaced top-level model can be viewed in its own coordinate frame. Child
+poses determine how an assembly fits together and require their known axes.
+Rendering a text value uses the packet-summary printer so binary fields do not
+become raw text.
+
+Mesh generation and transforms come from CodeDog Render3D. The PNG surface
+tests triangle depth per pixel because two intersecting meshes, such as a
+shaft and its cap, cannot be ordered correctly as whole meshes. CLIP writes
+the PNG before reporting its path and uses the existing length-specified
+binary string with CRC-32C for optional byte transport.
