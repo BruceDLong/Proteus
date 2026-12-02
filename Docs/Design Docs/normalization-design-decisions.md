@@ -6283,3 +6283,56 @@ once. New world layers inherit the preceding definitions and supply the new
 `%W`. The model ID names source files on disk. Each evaluation and render uses
 a fresh Agent, so query-local bindings expire with the worker and IDs remain
 usable across service restarts.
+
+## D144. Reuse selected scalar readings of an applied model
+
+Two consumers can ask for the same computed coordinate through different
+argument paths. Recreating the application's binding environment on each
+layout walk prevented reuse of the checked member. Repeated joint composition
+then exhausted the CLIP worker's memory during ordinary scalar allocation.
+
+A request can reuse the environment of a fully supplied application at the
+same qualified caller in the same lexical scope. A positional value demand
+can then reuse a completed numeric member at that exact proof position.
+The request checks size demand and staged edits and releases these tables
+with its other proofs. Each syntax site keeps its most recent occurrence in
+each scope. A request for one coordinate still leaves other coordinates lazy.
+The composition cost test checks frame and queue growth for a repeated
+two-coordinate transformation.
+
+The negative placement control exposed a second application issue. A supplied
+list could turn a forwarding definition such as `#outer(x)=leaf(%x)` into a
+bare name test. In strict correspondence the forwarded call supplies its
+computed members, so the reverse comparison and the forward comparison both
+reject a conflicting member.
+
+## D145. Preserve the receiving temporal cell's reading witness
+
+Retention used to replace an unknown numeric cell with a private description
+of its equally unknown predecessor. Observations refined the receiving
+argument, while its returned view still referred to the predecessor. When the
+predecessor supplies only an unconstrained numeric occurrence, retain the
+receiving witness. Known predecessor readings and explicit independent
+states continue through ordinary retention. The history fixtures exercise
+durable projections, different observations, conflicts and an unobserved cell.
+
+## D146. Resume a grouped operand's pending nominal comparison
+
+An explicitly qualified group can receive an operand with a checked meaning
+before its outer meaning has been examined. Preserve the operand and its
+comparison edge in the existing pending-check list. Applying the outer
+meaning resumes the ordinary identity, value and extent checks. This allows a
+computed sized phase to flow into a compatible role, while incompatible
+readings still reject.
+
+## D147. Check products after their operands become known
+
+When both factors of an affine product are unknown, carry the two readings
+and a result witness with the consuming expression's proof. Only required
+proofs participate in settlement. After exact linear elimination establishes
+both factors, their product supplies one exact row for the result. Each
+additional pass settles at least one product. An undetermined required
+product stays partial, and a contradictory product rejects. Repeated passes
+preserve the original equation coefficients and pivot constants. This permits
+checking a recovered phase's norm in either observation order without
+inverting a square or introducing a new arithmetic operation.

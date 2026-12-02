@@ -4,6 +4,12 @@ struct WorldReadingProof {
     our WorldReadingProof: left
     our WorldReadingProof: right
     our WorldLinearSum: equation
+    our WorldKnownProduct: product
+}
+struct WorldKnownProduct {
+    me WorldScalar: first
+    me WorldScalar: second
+    our WorldSummand: result
 }
 struct WorldReadingOrigin {
     our WorldPosition: position
@@ -88,6 +94,7 @@ struct WorldReadingSystem {
     me bool: orderedFields <- false
     me bool: selectedFeasible <- false
     me List<our WorldLinearSum>: equations
+    me List<our WorldKnownProduct>: products
     me string: error
     me uint64: eliminations <- 0
     me uint64: coefficientVisits <- 0
@@ -104,6 +111,7 @@ struct WorldReadingSystem {
             if(!ordered.contains(current)){
                 ordered.insert(current); proofs.append(current)
                 if(current!.equation!=NULL){equations.append(current!.equation)}
+                if(current!.product!=NULL){products.append(current!.product)}
             }
         }
     }
@@ -169,7 +177,7 @@ struct WorldReadingSystem {
                 }
                 if(pivots.containsKey(term!.symbol)){
                     our WorldLinearSum: prior <- pivots.at(term!.symbol)
-                    row!.addSum(prior,-term!.coefficient); coefficientVisits <+- prior!.terms.size(); eliminations <+- 1
+                    row!.addSum(prior,FlexNum()-term!.coefficient); coefficientVisits <+- prior!.terms.size(); eliminations <+- 1
                 }
             }
             if(row!.terms.isEmpty()){
@@ -214,7 +222,7 @@ struct WorldReadingSystem {
         withEach row in pivots{
             if(row!.terms.size()==1){
                 withEach term in row!.terms{
-                    me FlexNum: value <- -row!.constant
+                    me FlexNum: value <- FlexNum()-row!.constant
                     our WorldSumTerm: domain <- domains.at(term!.symbol)
                     me WorldBounds: point; point.bounded <- true; point.point <- true; point.low <- value; point.high <- value
                     if(!domain!.bounds.contains(point) or (domain!.positive and value<=0)){
@@ -262,6 +270,28 @@ struct WorldReadingSystem {
         facts!.overlay <- NUM; facts!.hasValue <- true; facts!.number <- value
         facts!.linearSum <- NULL; facts!.parameterBindingRequired <- false
     }
+    // Substitute only values established by required linear constraints.
+    // An observed product alone never determines either of its factors.
+    me WorldOutcome: settleProducts() <- {
+        while(true){
+            if(!solve()){return(worldRejected)}
+            if(products.isEmpty()){return(worldReady)}
+            me List<our WorldKnownProduct>: waiting
+            withEach product in products{
+                me WorldScalar: first <- product!.first; me WorldScalar: second <- product!.second
+                resolve(first); resolve(second)
+                if(!first.hasValue or !second.hasValue){waiting.append(product); continue()}
+                our WorldLinearSum:: row
+                row!.addTerm(product!.result,FlexNum("1"),WorldBounds(),FlexNum(),false)
+                row!.constant <- -(first.number*second.number)
+                equations.append(row)
+            }
+            if(waiting.size()==products.size()){error <- "Product has two unresolved factors"; return(worldPartial)}
+            products <- waiting
+            pivots.clear(); domains.clear(); values.clear(); determined.clear(); openProofs.clear()
+        }
+        return(worldReady)
+    }
 }
 struct WorldReadingRows {me Set<our WorldLinearSum>: rows}
 struct WorldPOVGraph {
@@ -296,11 +326,11 @@ struct WorldPOVGraph {
         if(!collectRequiredReadings(request,system)){return(false)}
         system!.orderedFields <- !request!.fieldProofs.isEmpty()
         withEach proof in request!.fieldProofs{system!.collect(proof)}
-        if(system!.equations.isEmpty()){return(true)}
+        if(system!.equations.isEmpty() and system!.products.isEmpty()){return(true)}
+        me WorldOutcome: outcome <- system!.settleProducts(); request!.readingEliminations <- system!.eliminations
         request!.readingEquations <- system!.equations.size()
-        me bool: feasible <- system!.solve(); request!.readingEliminations <- system!.eliminations
         request!.readingCoefficientVisits <- system!.coefficientVisits
-        if(!feasible){request!.outcome <- worldRejected; request!.detail <- system!.error; return(false)}
+        if(outcome!=worldReady){request!.outcome <- outcome; request!.detail <- system!.error; return(false)}
         me bool: selected <- request!.readingObservations>0 and !system!.openProofs.contains(request!.readingDemand!.answerProof)
         if((selected or !request!.fieldProofs.isEmpty()) and !system!.openProofs.isEmpty()){
             // Consistent affine rows over unrestricted rationals have a solution

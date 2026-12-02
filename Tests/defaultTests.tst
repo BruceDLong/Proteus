@@ -324,6 +324,7 @@ merge/lookahead,       Merge lookahead,                 {&{_|...} _ $} =: {33 22
 @include linearReadingTests.tst
 @include alternateHistoryTests.tst
 @include nestedModelTests.tst
+@include composedReadingTests.tst
 @include fieldHistoryTests.tst
 @include scaledPhaseTests.tst
 @include closedRangeTests.tst

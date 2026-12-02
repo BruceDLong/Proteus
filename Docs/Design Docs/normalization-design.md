@@ -2335,3 +2335,15 @@ The [nested-model fixtures](../../Tests/nestedModelTests.tst) include a
 rigid-body model whose six squared distances are ordinary nested calls.
 Whole-list identity detects the same deformation as comparing the individual
 distances. A selected member can leave an unrelated sibling unevaluated.
+
+## Composed model readings (D144–D147)
+
+Repeated positional demands in one request can share a fully supplied
+application's lexical scope and its checked scalar member. Temporal retention
+preserves each unobserved cell's occurrence so later observations are visible
+through returned histories and their projections. Explicit scalar
+qualifications check a computed operand after the receiving meaning becomes
+available. An affine product whose factors are independently determined by
+required linear constraints can then be evaluated and checked exactly.
+[Composed-reading regressions](../../Tests/composedReadingTests.tst) cover
+these behaviors.

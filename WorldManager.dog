@@ -340,6 +340,12 @@ struct WorldBindings {
     our WorldPosition: caller
     me Map<string, our WorldArgumentBinding>: arguments
 }
+// Within a lexical scope, different occurrences of one syntax site can be
+// visited in turn. Keep only its most recent proof and verify the caller.
+struct WorldApplicationProofs {
+    me Map<our infonView,our WorldBindings>: applications
+    me Map<our POV,our WorldFrame>: selectedReadings
+}
 // Copying a projected member wrapper preserves this correspondence key. It
 // owns no model, occurrence or execution state and cannot form a parent cycle.
 struct WorldUnitMemberIdentity {}
@@ -1150,6 +1156,11 @@ struct WorldRequest {
     me bool: replaceTarget <- false
     me List<our ExternalAssociationReference>: associations
     me Map<our POV, our WorldFrame>: completedOccurrences
+    me Map<our WorldBindings,our WorldApplicationProofs>: applicationProofs
+    our WorldApplicationProofs: proofsIn(our WorldBindings: scope) <- {
+        if(!applicationProofs.containsKey(scope)){our WorldApplicationProofs:: proofs; applicationProofs.insert(scope,proofs)}
+        return(applicationProofs.at(scope))
+    }
     our IdentityRegistry: identities
     me Map<our POV, our BoundaryReference>: boundaries
     me Map<our infonView, our WorldSparseBatch>: sparseEdits
@@ -1236,7 +1247,7 @@ struct WorldRequest {
             withEach argument in bindings!.arguments{argument!.unresolvedReads.clear()}
         }
         readingOrigins.clear(); readingOperands.clear(); readingDemand <- NULL; readingSystem <- NULL
-        parameterBindings.clear(); productionBindingCopies.clear(); productionBindingActive.clear(); productionArgumentScopes.clear()
+        applicationProofs.clear(); parameterBindings.clear(); productionBindingCopies.clear(); productionBindingActive.clear(); productionArgumentScopes.clear()
         previousValue <- NULL; productionSession <- NULL; releaseCheckedViews(); productionScratch.clear()
         releaseTemporalProduction()
         stableLayoutProofs.clear(); stableOrderedLayoutProofs.clear(); listLayouts.clear()
@@ -1661,6 +1672,18 @@ struct WorldPOVGraph {
     our WorldBindings: bindArguments(our WorldRequest: request, our WordUse: word, our infonView: item, our WorldPosition: caller) <- {
         if(word==NULL or word!.baseDefinition==NULL or word!.baseDefinition!.parameterNames.isEmpty()){return(NULL)}
         our WorldBindings: ancestor <- parameterScope(caller)
+        our WorldApplicationProofs: proofs
+        if(caller!=NULL and caller!.node!.pItem===item and caller!.input==NULL and item!.wordArguments!=NULL and
+           item!.wordArguments!.values.size()==word!.baseDefinition!.parameterNames.size() and
+           (ancestor==NULL or !ancestor!.productionSnapshot)){
+            proofs <- request!.proofsIn(ancestor)
+            if(proofs!.applications.containsKey(item)){
+                our WorldBindings: previous <- proofs!.applications.at(item)
+                if(previous!.definition===word!.baseDefinition and previous!.caller!.writable==caller!.writable and
+                   previous!.caller!.constraintRoot==caller!.constraintRoot and
+                   sameProofPosition(previous!.caller,caller)){return(previous)}
+            }
+        }
         while(ancestor!=NULL){
             if(ancestor!.definition===word!.baseDefinition or
                (generatedBinding(ancestor)!.declaration===generatedDeclaration(word!.baseDefinition))){
@@ -1671,6 +1694,10 @@ struct WorldPOVGraph {
         }
         our WorldBindings:: bindings
         bindings!.definition <- word!.baseDefinition; bindings!.caller <- caller
+        if(proofs!=NULL){
+            if(proofs!.applications.containsKey(item)){proofs!.applications.at(item) <- bindings}
+            else{proofs!.applications.insert(item,bindings)}
+        }
         identifyApplication(bindings,item,caller)
         request!.parameterBindings.append(bindings)
         withEach name in word!.baseDefinition!.parameterNames{
@@ -3092,7 +3119,14 @@ struct WorldPOVGraph {
             }
             our POV: edge <- frame!.node!.pItem!.value!.items.head
             if(edge==NULL){edge <- frame!.node}
-            frame!.facts <- merge(frame!.facts, expression, edge)
+            me WorldScalar: combined <- merge(frame!.facts, expression, edge)
+            if(combined.needsEvidence and expression.meaningApplied and frame!.facts.nominal!=NULL and
+               frame!.facts.nominal!.defToUse!=NULL and frame!.operandsRead==1 and frame!.node!.pItem!.value!.evalMode==emGroup){
+                // The outer qualification still owes its meaning. Resume the
+                // comparison with the checked operand when that meaning arrives.
+                our WorldFrame:: operand; operand!.node <- edge; operand!.facts <- expression; operand!.finished <- true
+                frame!.facts.pendingChecks <- joinRequirements(frame!.facts.pendingChecks,requirement(operand,edge))
+            }else{frame!.facts <- combined}
         }
         // Negation applies to the computed predicate, not to its operands.
         frame!.facts.negative <- frame!.node!.pItem!.invertMatch
@@ -3680,7 +3714,7 @@ struct WorldPOVGraph {
     }
     // An affine map is linear while either factor is known. Use the same
     // occurrence witness that signed displacements and structural sums use.
-    me WorldScalar: affineOperand(me WorldScalar: accumulated, our WorldFrame: operand, me int64: index) <- {
+    me WorldScalar: affineOperand(our WorldRequest: request, me WorldScalar: accumulated, our WorldFrame: operand, me int64: index) <- {
         me WorldScalar: result; result.overlay <- NUM
         if(operand!.facts.hasValue and (index==0 or accumulated.hasValue)){
             result.hasValue <- true; result.number <- operand!.facts.number
@@ -3694,7 +3728,15 @@ struct WorldPOVGraph {
             accumulated.addReadingTo(sum,FlexNum("1")); operand!.facts.addReadingTo(sum,FlexNum("1"))
         }else if(operand!.facts.hasValue){accumulated.addReadingTo(sum,operand!.facts.number)}
         else if(accumulated.hasValue){operand!.facts.addReadingTo(sum,accumulated.number)}
-        else{result.outcome <- worldPartial; result.detail <- "Product has two unresolved factors"; return(result)}
+        else{
+            our WorldKnownProduct:: product
+            product!.first <- accumulated; product!.second <- operand!.facts
+            product!.first.readingProof <- NULL; product!.second.readingProof <- NULL
+            Allocate(product!.result); product!.result!.readingOrigin <- true
+            sum!.addTerm(product!.result,FlexNum("1"),WorldBounds(),FlexNum(),false)
+            Allocate(result.readingProof); result.readingProof!.product <- product
+            request!.hasReadingEquations <- true
+        }
         result.useSum(sum); return(result)
     }
 
@@ -3760,7 +3802,8 @@ struct WorldPOVGraph {
                 }
             }else if(slot!.numericOp==ncAffine and !input.negative and
                 (input.overlay==NUM or (input.overlay<0 and input.summand!=NULL and input.nominal==NULL))){
-                frame!.expression <- affineOperand(frame!.expression,operand,frame!.operandsRead)
+                frame!.expression <- affineOperand(request,frame!.expression,operand,frame!.operandsRead)
+                obligations <- joinReadingProof(obligations,frame!.expression.readingProof)
             }else if(input.overlay!=NUM or !input.hasValue or input.negative){
                 frame!.facts.outcome <- worldPartial; frame!.facts.detail <- "Coordinate operation needs an exact reading"; return()
             }else if(frame!.operandsRead==0){
@@ -5005,7 +5048,18 @@ struct WorldManager {
             // Retaining the identical deferred description adds no facts.
             if(left!.deferredValue!=NULL and right!.deferredValue!=NULL and left!.deferredValue!.value===right!.deferredValue!.value){return(left)}
             if(!needsRetainedValue(left!.facts)){return(left)}
-            if(!left!.facts.hasValue and left!.facts.nominal==NULL and !left!.facts.hasSize and left!.retainedWork.isEmpty()){return(right)}
+            if(!left!.facts.hasValue and left!.facts.nominal==NULL and !left!.facts.hasSize and left!.retainedWork.isEmpty()){
+                // An unobserved predecessor contributes no reading to a new
+                // scalar cell. Keep the receiving occurrence's own evidence.
+                if(left!.facts.overlay==NUM and left!.facts.readingSource!=NULL and right!.facts.readingSource!=NULL and
+                   !right!.facts.negative and right!.facts.intervalForm==NULL and right!.facts.negatedOperand==NULL and
+                   (right!.facts.summand==NULL or right!.facts.summand===right!.facts.readingSource) and
+                   !right!.facts.hasValue and !right!.facts.hasSize and !right!.facts.hasRange and
+                   right!.facts.nominal==NULL and right!.facts.qualifications.isEmpty() and
+                   right!.facts.linearSum==NULL and right!.facts.readingProof==NULL and right!.facts.pendingChecks==NULL and
+                   right!.retainedWork.isEmpty() and right!.facts.overlay==left!.facts.overlay){return(left)}
+                return(right)
+            }
             if(left!.facts.hasValue and !(left!.facts.overlay==LST and right!.facts.overlay==LST)){return(left)}
             if(right!.deferredValue!=NULL){
                 if(left!.facts.overlay==LST and right!.facts.overlay==LST){right <- borrowValue(request, right!.navigation, true)}
@@ -5507,9 +5561,22 @@ struct WorldManager {
             Allocate(frame!.correspondenceResult); frame!.correspondenceResult!.position <- selection!.selected
             frame!.facts <- WorldScalar(); frame!.initialized <- true; frame!.finished <- true; return()
         }
-        frame!.prerequisite <- makeFrame(request, selection!.selected!.node, selection!.selected, frame!.demandSize)
-        frame!.prerequisite!.acquireOnly <- frame!.acquireOnly
-        frame!.prerequisite!.referenceOnly <- frame!.referenceOnly
+        our WorldPosition: selected <- selection!.selected
+        our WorldBindings: scope <- graph.parameterScope(selected)
+        if(scope!=NULL and !frame!.referenceOnly and selection!.domain!.input==NULL and !request!.edits.containsKey(selected!.node!.pItem)){
+            our WorldApplicationProofs: proofs <- request!.proofsIn(scope)
+            if(proofs!.selectedReadings.containsKey(selected!.node)){
+                our WorldFrame: prior <- proofs!.selectedReadings.at(selected!.node)
+                if((!frame!.demandSize or prior!.facts.hasSize) and graph.sameProofPosition(prior!.navigation,selected)){
+                    frame!.prerequisite <- prior
+                }
+            }
+        }
+        if(frame!.prerequisite==NULL){
+            frame!.prerequisite <- makeFrame(request, selected!.node, selected, frame!.demandSize)
+            frame!.prerequisite!.acquireOnly <- frame!.acquireOnly
+            frame!.prerequisite!.referenceOnly <- frame!.referenceOnly
+        }
         frame!.selecting <- true; frame!.initialized <- true; frame!.expressionSlot <- 3
         request!.ready.append(frame); request!.ready.append(frame!.prerequisite)
     }
@@ -8760,6 +8827,15 @@ struct WorldManager {
         }
         if(frame!.lookup!=NULL and !frame!.applyingListSpec){locateRHS(request, frame); return()}
         if(frame!.selecting and frame!.prerequisite!=NULL){
+            our WorldFrame: member <- frame!.prerequisite
+            if(!frame!.referenceOnly and frame!.selection!.domain!.input==NULL and member!.navigation!=NULL and
+               member!.navigation!.node===member!.node and member!.lexicalParameters!=NULL and
+               member!.facts.overlay==NUM and graph.completeFacts(member!.facts,false) and
+               member!.facts.readingProof==NULL and member!.retainedWork.isEmpty()){
+                our WorldApplicationProofs: proofs <- request!.proofsIn(member!.lexicalParameters)
+                if(proofs!.selectedReadings.containsKey(member!.node)){proofs!.selectedReadings.at(member!.node) <- member}
+                else{proofs!.selectedReadings.insert(member!.node,member)}
+            }
             frame!.contextual <- frame!.contextual or frame!.prerequisite!.contextual
             if(frame!.selection!.domain!.input!=NULL){frame!.correspondenceResult <- frame!.prerequisite!.correspondenceResult}
             else{
@@ -9068,7 +9144,10 @@ struct WorldManager {
             if(frame!.sourceIsListSpec){frame!.prerequisite!.expressionParent <- frame!.node}
             if(frame!.sourceIsOperand){frame!.prerequisite!.expressionParent <- frame!.node; frame!.prerequisite!.acquireOnly <- frame!.acquireOnly or (graph.memberSequence(frame) and source!.pItem!.value!.overlayType==LST and source!.pItem!.value!.evalMode==emLiteral); frame!.prerequisite!.predicateOnly <- frame!.predicateOnly}
             if(source!.trueByDefinition and frame!.facts.overlay==LST and frame!.facts.hasValue){
-                frame!.prerequisite!.acquireOnly <- true; frame!.prerequisite!.predicateOnly <- true
+                // A forwarded application supplies its computed members even
+                // when an assertion has already supplied the receiving list.
+                me bool: shapeOnly <- source!.pItem!.wordArguments==NULL
+                frame!.prerequisite!.acquireOnly <- shapeOnly; frame!.prerequisite!.predicateOnly <- shapeOnly
                 // The supplied list owns its occurrences. Its definition is
                 // a shape constraint, including when its open T-template is
                 // closed against those already represented members.
