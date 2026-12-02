@@ -2321,3 +2321,17 @@ the spans, qualifies numeric witnesses by source occurrence, and settles
 the connected equations once per request. A selected result preserves its
 source position and the unevaluated fields on either side of it. See the
 [Stage 4 model and scaling tests](field-history-correspondence-plan.md#stage-4-verification).
+
+## Nested applications in member correspondence (D141)
+
+Strict correspondence checks the meaning of each matched application in its
+original lexical scope. A named scalar matched to a supplied reading also
+owes its declared meaning. The occurrence keeps its argument bindings when
+a shape-only read becomes a value demand. Known contradictions reject before
+publication. An affine equality can refine the original operands, including
+when a later sibling supplies the observation that determines them.
+
+The [nested-model fixtures](../../Tests/nestedModelTests.tst) include a
+rigid-body model whose six squared distances are ordinary nested calls.
+Whole-list identity detects the same deformation as comparing the individual
+distances. A selected member can leave an unrelated sibling unevaluated.

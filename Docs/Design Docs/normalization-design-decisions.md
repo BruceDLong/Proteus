@@ -6215,3 +6215,35 @@ a request walks the connected rules over the represented subject once. Temporary
 equations may involve many cells. Only demanded readings and explicit writes
 can change the original model. An open endpoint can leave a nonlocal inference
 partial.
+
+## D141. Check nested meanings at matched members
+
+On `91f6c79`, `f(2)=f(1)` completed for `#f(x)={g(%x)}` and
+`#g(x)=**(%x +1)`. Tracing the two member frames showed that the supplied
+side had already computed 2. The receiving definition supplied a finished
+predicate frame with the name `g`, its own lexical bindings, and no checked
+reading. Member correspondence accepted that name and never requested its
+meaning. Reversing the identity made 3 appear in the result.
+
+When an explicit call contributes a matched member, resume that occurrence's
+saved evaluation at value strength. The same demand applies to a named
+predicate matched against a scalar reading. An already checked value remains
+reusable. Record layout, cursor carry and an unselected sibling retain their
+existing demand rules. Expanding every named field during layout acquisition
+would also demand interiors that a caller had only selected past. Equating
+the original arguments directly would reject valid non-injective models.
+
+Two calls can each have a checked affine form before either has a known
+reading. Preserve the particular retained definition edge that supplied a
+fully checked symbolic form. When it is the field's only outstanding edge
+and the matched field carries an equality proof, pass that proof to ordinary
+request settlement alongside sibling observations. The definition remains
+available and any additional pending relationship still requires evidence.
+
+For batches of 8, 32 and 128 outer calls, each containing two inner calls,
+the checked meaning counts were 24, 96 and 384. Member pairs numbered 16,
+64 and 256. Queue steps, sequence visits and relationship reads together
+numbered 562, 2,242 and 8,962. A separate selected-member test leaves an
+invalid sibling untouched. Original operand and publication checks also
+cover independent inputs to a constant mapping and conflicting observations
+of a repeated argument.

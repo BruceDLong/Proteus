@@ -574,6 +574,12 @@ Whole-content correspondence does not require the same count in different repres
 
 ### Facts, whole matches and prefixes
 
+A list identity checks the applications that produce its members. With
+`#g(x)=**(%x +1)` and `#f(x)={g(%x)}`, `f(2)={3}` completes and
+`f(2)=f(1)` rejects in either order. Observing `f(%x)={3}` can determine an
+unknown caller argument as 2. If the inner model always returns zero,
+`f(2)=f(1)` completes with the common output `{0}`.
+
 | Syntax/example | Result / meaning |
 | --- | --- |
 | `_ = 7` | Establish numeric value 7 without inventing a size. |

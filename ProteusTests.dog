@@ -168,6 +168,7 @@ TestsToRun = `
     unit/wordArguments/isolation
     unit/wordArguments/invalidCalls
     unit/wordArguments/alternateHistory
+    unit/wordArguments/nestedCorrespondence
     unit/fieldHistory/connectedScaling
     unit/fieldHistory/temporalScaling
     unit/fieldHistory/symbolicDemand
@@ -3717,6 +3718,47 @@ struct GLOBAL {
         parsed <- agent.worldManager.parse("{T {metre:1 d:0} {second:3 d:**(%prev -(%tprev.metre))}}")
         answer <- agent.normalize(parsed.target)
         if(answer!.status().outcome!=worldUnsupported or answer!.publications!=0){FAIL("Subtraction discarded distinct units")}
+        agent.endWorldSessions(); modelMngr.clear()
+    }
+    void: unit_wordArguments_nestedCorrespondence(me string: testName) <- {
+        me Agent: agent; Allocate(agent.identityRegistry); agent.worldManager.control!.identities <- agent.identityRegistry
+        me WorldParseResult: defs <- agent.worldManager.parse("{#g(x)=**(%x +1) #f(x)={g(%x) g(%x)} #zero(x)=**(%x *0+0) #flat(x)={zero(%x)} #observe(a,b)={flat(%a)=flat(%b) f(%a)={3 3} f(%b)={10 10}}}")
+        our WorldRequest: answer <- agent.normalize(defs.target)
+        if(!answer!.complete()){FAIL("Could not install nested models: "+answer!.error())}
+        me string: templates <- toString(defs.target!.pItem)
+        me WorldParseResult: parsed <- agent.worldManager.parse("{{_ _} observe(%prev@[1],%prev@[2])}")
+        our POV: inputs <- parsed.target!.pItem!.value!.items.head
+        our POV: first <- inputs!.pItem!.value!.items.head
+        our POV: second <- first!.next
+        answer <- agent.normalize(parsed.target)
+        if(!answer!.complete() or parsed.target!.pItem!.value!.items.head!==inputs or
+           inputs!.pItem!.value!.items.head!==first or first!.next!==second or first!.pItem===second!.pItem or
+           first!.pItem!.value!.evalMode!=emLiteral or first!.pItem!.fetchInt()!=2 or
+           second!.pItem!.value!.evalMode!=emLiteral or second!.pItem!.fetchInt()!=9){
+            FAIL("Nested constraints did not reach the two original independent operands: "+answer!.error())
+        }
+        parsed <- agent.worldManager.parse("{_ f(%prev)={3 4}}")
+        me string: original <- toString(parsed.target!.pItem)
+        answer <- agent.normalize(parsed.target)
+        if(answer!.status().outcome!=worldRejected or answer!.publications!=0 or toString(parsed.target!.pItem)!=original){
+            FAIL("A conflicting observation published an intermediate argument")
+        }
+        me List<int>: widths <- [8,32,128]
+        me uint64: priorWork <- 0
+        withEach width in widths{
+            me string: batch <- "{"
+            withEach idx in range 0 .. width{batch <+- "f(2)={3 3} "}
+            parsed <- agent.worldManager.parse(batch+"}")
+            answer <- agent.normalize(parsed.target)
+            me uint64: work <- answer!.queueSteps+answer!.sequenceVisits+answer!.relationshipsRead
+            print("Nested calls=",width," meanings=",answer!.meaningEdges," pairs=",answer!.memberPairs," work=",work,"\n")
+            if(!answer!.complete() or answer!.meaningEdges!=3*width or
+               answer!.memberPairs!=2*width or (priorWork>0 and work>4*priorWork)){
+                FAIL("Repeated nested applications repeated or skipped required work: "+answer!.error())
+            }
+            priorWork <- work
+        }
+        if(toString(defs.target!.pItem)!=templates){FAIL("A call modified a shared definition")}
         agent.endWorldSessions(); modelMngr.clear()
     }
     void: unit_wordArguments_alternateHistory(me string: testName) <- {
