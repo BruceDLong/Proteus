@@ -40,6 +40,7 @@ From the checkout, run `tail -F LocalBuild/codeDog.log` to follow the service.
 | `:info` | Engine and CLIP versions, build status relative to the Proteus checkout, and the compile date/time embedded in the executable. |
 | `:models` | Sorted public model file IDs, or an empty array when no models are installed. |
 | `:model KernelKB.pr` followed by a newline and `turn-degrees(1/4)` | Evaluation in the selected model. The current public kernel gives `turn-degrees(1/4):90`. |
+| `:model loaded:<id>` followed by a newline and the query or render command | Use a private snapshot published by the connector’s `load_model` tool. Pass the complete returned model ID. |
 | `:render cube:{}` | Save a PNG and return its absolute workstation path, byte count, MIME type and render kind (`3d` or `text`). |
 | `:render --packet cube:{}` | Save the same PNG and include its length-specified Proteus string in `result.packet_base64`. |
 
@@ -130,7 +131,8 @@ LocalBuild/clip-mcp-venv/bin/python -m pip install 'mcp>=1.30,<2' 'websockets>=1
 LocalBuild/clip-mcp-venv/bin/python Examples/clip_websocket_mcp.py
 ```
 
-The tools are `evaluate_proteus(source, model=None)`, `engine_info()`,
+The tools are `load_model(source, base_model=None, source_path=None)`,
+`evaluate_proteus(source, model=None)`, `engine_info()`,
 `list_models()`, and `render_proteus(reference, model=None)`.
 For example, ask ChatGPT to **render #rubix-core from KernelKB.pr and attach
 the PNG**. On success the tool includes the original PNG as a named binary
@@ -142,6 +144,38 @@ The adapter reads the saved file from CLIP’s render directory on the
 workstation. It defaults to `LocalBuild/renders`. Set `CLIP_RENDER_DIR` if
 the WebSocket service uses a different working directory.
 
+### Work on a private model
+
+Send one complete Proteus document to `load_model`. Use the returned
+`model_id` in any number of evaluation or render calls, including from a
+later chat. For example:
+
+```text
+load_model(source="{#bench-angle(turn)=turn-degrees(%turn) #bench-spindle={thing, parts:*1+{rubix-cube-spindle(0,0,red,*4+0)}}}", base_model="KernelKB.pr")
+evaluate_proteus(source="bench-angle(1/4)", model="<returned model_id>")
+render_proteus(reference="#bench-spindle", model="<same model_id>")
+```
+
+The query returns `bench-angle(1/4):90`, and the render attaches a PNG.
+Omitting `base_model` starts with an empty world. An installed model ID
+or a previous upload ID supplies the starting definitions. Adding a new
+world document makes it the target of `%W`.
+
+For an edit to an existing World file, set `source_path` to its path
+relative to `World/public/`, for example `Things/rubixCube.pr` with
+`base_model="KernelKB.pr"`. CLIP uses the replacement wherever the kernel
+inserts that file, preserving its relative imports. To test a complete
+replacement kernel, pass `source_path="KernelKB.pr"` and omit `base_model`.
+You can then use its returned ID as the base for a separate world document.
+
+Each successful upload creates a new ID. CLIP stores the source and a copy
+of the public `.pr` files on LightHigh, including the versions used by
+`%INSERT`. Every query loads those files in a fresh worker. A failed upload
+returns diagnostics and no ID. Snapshots survive restarts and live outside
+the installed World tree in `LocalBuild/model-snapshots/`. If the services
+run elsewhere, set the adapter's `CLIP_WORK_DIR` to the WebSocket service’s
+working directory. `list_models()` lists the installed public models.
+
 Here is a local HTTP request to evaluate one infon.
 
 ```sh
@@ -152,7 +186,7 @@ curl --noproxy '*' -sS http://127.0.0.1:7682/mcp \
 ```
 
 The evaluation is in `result.structuredContent`, including the status, value
-and diagnostics. Each call can select a different installed model.
+and diagnostics. Each call can select an installed model or a private snapshot.
 
 For private access from hosted ChatGPT, configure the workstation's OpenAI
 tunnel client with `--mcp-server-url http://127.0.0.1:7682/mcp`. Associate

@@ -6270,3 +6270,16 @@ It reads the file on the workstation and verifies its size and content hash
 before attaching it. Only the reference and file metadata cross the local
 WebSocket, so attaching a PNG does not consume the WebSocket reply budget.
 Clients can read the resource again using its content-addressed URI.
+
+## D143. Give CLIP uploads immutable model IDs
+
+An upload stages a private copy of the public Proteus documents and loads its
+kernel and world layers through the ordinary CLIP worker. The adapter publishes
+the directory by atomic rename after CLIP checks the documents. This keeps
+relative inserts at their original logical paths and pins their bytes across
+edits to the installed model. A supplied source path can replace either the
+kernel or a component it inserts. A component opened by a base is loaded just
+once. New world layers inherit the preceding definitions and supply the new
+`%W`. The model ID names source files on disk. Each evaluation and render uses
+a fresh Agent, so query-local bindings expire with the worker and IDs remain
+usable across service restarts.

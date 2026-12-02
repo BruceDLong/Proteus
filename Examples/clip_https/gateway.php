@@ -113,7 +113,7 @@ function authorize(Server $server): void {
         $csrf = $_SESSION['csrf'];
         echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Connect Proteus CLIP</title><h1>Connect Proteus CLIP to ChatGPT</h1>
-<p>Allow ChatGPT to evaluate Proteus source on your workstation, read diagnostics and engine information, and list public models.</p>
+<p>Allow ChatGPT to save private model snapshots on your workstation, evaluate Proteus queries, render PNG files, read diagnostics and engine information, and list installed public models.</p>
 <form method="post" action="/clip/authorize"><input type="hidden" name="csrf" value="' . $csrf . '">
 <label>CLIP connection password <input type="password" name="password" autocomplete="current-password" required></label>
 <button type="submit">Allow this connection</button></form></html>';

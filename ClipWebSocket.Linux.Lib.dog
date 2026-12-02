@@ -99,16 +99,19 @@ struct GLOBAL {
         }
         return out + '"';
     }%>
-    me bool: clipPublicModel(me string: asset) <- <%{
+    me string: clipModelFile(me string: assets, me string: asset) <- <%{
         namespace fs = std::filesystem;
-        if (asset.find('\0') != std::string::npos) return false;
+        if (asset.find('\0') != std::string::npos) return {};
         std::error_code ec;
-        auto root = fs::canonical(fs::path(getAssetsDir()) / "public", ec);
-        if (ec) return false;
-        auto path = fs::canonical(fs::path(getAssetsDir()) / asset, ec);
-        if (ec || path.extension() != ".pr" || !fs::is_regular_file(path, ec)) return false;
+        auto root = fs::canonical(fs::path(assets) / "public", ec);
+        if (ec) return {};
+        auto path = fs::canonical(fs::path(assets) / asset, ec);
+        if (ec || path.extension() != ".pr" || !fs::is_regular_file(path, ec)) return {};
         auto rel = path.lexically_relative(root);
-        return !rel.empty() && *rel.begin() != "..";
+        return !rel.empty() && *rel.begin() != ".." ? path.string() : std::string{};
+    }%>
+    me bool: clipSnapshotID(me string: id) <- <%{
+        return id.size() == 32 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
     }%>
     me string: clipPublicModelsReply() <- <%{
         namespace fs = std::filesystem;
@@ -119,7 +122,7 @@ struct GLOBAL {
         fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
             auto id = it->path().lexically_relative(root).generic_string();
-            if (it->path().extension() == ".pr" && clipPublicModel("public/" + id)) ids.push_back(id);
+            if (it->path().extension() == ".pr" && !clipModelFile(getAssetsDir(),"public/" + id).empty()) ids.push_back(id);
         }
         if (ec) return clipRequestError("Cannot list public models: " + ec.message());
         std::sort(ids.begin(), ids.end());
@@ -191,14 +194,16 @@ struct GLOBAL {
 
 struct ClipEvaluationCore: inherits=ClipCore {
     me ClipEvaluation: evaluation
+    me string: modelAssets
     our InfonConnector: makeInfonConnector(me string: specString, me int: loadNumber) <- {
         our InfonStreamSpec:: spec
         spec.setSpec(specString)
-        if(spec.protocolTag!="file" or spec.connectArgs!="" or !clipPublicModel(spec.contentArgs)){
+        me string: path <- clipModelFile(modelAssets,spec.contentArgs)
+        if(spec.protocolTag!="file" or spec.connectArgs!="" or path==""){
             evaluation.diagnose("Unavailable public model: "+specString); return(NULL)
         }
         our AssetFileConnector:: connector
-        connector.init(spec)
+        connector.openFile(spec,path)
         if(connector.statusCode!=0){evaluation.diagnose(connector.statusMesg); return(NULL)}
         return(connector)
     }
@@ -219,12 +224,66 @@ struct ClipEvaluationCore: inherits=ClipCore {
         return(true)
     }
 
+    // Called after the previous finite model has joined all its streams.
+    me bool: alreadyLoaded(me string: name) <- {
+        me string: path <- clipModelFile(modelAssets,"public/"+name)
+        withEach (origin, stream) in connectionMgr.infonSourceRecords{
+            if(clipModelFile(modelAssets,stream.source!.streamSpec.contentArgs)==path){return(true)}
+        }
+        return(false)
+    }
+    me bool: checkSnapshotDocuments() <- {
+        withEach (origin, stream) in connectionMgr.infonSourceRecords{
+            if(stream.parser!.doesParseHaveError()){
+                evaluation.diagnose(stream.parser!.formattedError()); return(false)
+            }
+            me int64: end <- stream.parser!.parsedEnd
+            end <+- stream.source!.inputBuf.scrapeWSC(end)
+            if(stream.source!.inputBuf.getItrAt(end)!=NULL){
+                stream.parser!.setError("Unexpected input after the model",end)
+                evaluation.diagnose(stream.parser!.formattedError()); return(false)
+            }
+        }
+        return(evaluation.diagnostics.isEmpty())
+    }
+    me bool: loadSnapshot(me string: id, me bool: staging) <- {
+        if(!clipSnapshotID(id)){evaluation.diagnose("Invalid loaded model ID"); return(false)}
+        modelAssets <- "model-snapshots/"
+        if(staging){modelAssets <+- ".stage-"}
+        modelAssets <+- id
+        me string: layers <- readFileAsString(modelAssets+"/layers")
+        if(layers==""){evaluation.diagnose("Unknown loaded model ID"); return(false)}
+        me string: line
+        withEach pos in range 0 .. layers.size(){
+            if(layers[pos]!="\n"){line <+- layers[pos]; continue()}
+            if(startsWith(line,"kernel ")){
+                if(!loadEvaluationModel(agent!.kernel,line.subStr(7))){return(false)}
+            }else if(startsWith(line,"world ")){
+                me string: name <- line.subStr(6)
+                if(!alreadyLoaded(name)){
+                    Allocate(agent!.world)
+                    if(!loadEvaluationModel(agent!.world,name)){return(false)}
+                }
+            }else{evaluation.diagnose("Invalid loaded model manifest"); return(false)}
+            line <- ""
+        }
+        if(staging){return(checkSnapshotDocuments())}
+        return(evaluation.diagnostics.isEmpty())
+    }
+
     void: evaluateSource(me string: source, me string: modelName, me bool: render, me bool: sendPacket) <- {
         initClip()
         setStreamingMode(false)
         evaluation.status <- "model_error"
-        if((modelName=="KernelKB.pr" or modelName=="PublicKB.pr") and !loadEvaluationModel(agent!.kernel,"KernelKB.pr")){return()}
-        if(modelName!="" and modelName!="KernelKB.pr" and !loadEvaluationModel(agent!.world,modelName)){return()}
+        modelAssets <- getAssetsDir()
+        if(startsWith(modelName,"loaded:") or startsWith(modelName,"staged:")){
+            me bool: staging <- startsWith(modelName,"staged:")
+            if(!loadSnapshot(modelName.subStr(7),staging)){return()}
+            if(staging){evaluation.status <- "complete"; return()}
+        }else{
+            if((modelName=="KernelKB.pr" or modelName=="PublicKB.pr") and !loadEvaluationModel(agent!.kernel,"KernelKB.pr")){return()}
+            if(modelName!="" and modelName!="KernelKB.pr" and !loadEvaluationModel(agent!.world,modelName)){return()}
+        }
 
         evaluation.status <- "syntax_error"
         our WorldRequest: request <- resolveSource(source,true)
@@ -271,13 +330,22 @@ struct ClipSocketProtocol: inherits=webSocketProtocol {
                 ",\"build_status\":"+clipJSONString(clipBuildStatus())+",\"compiled\":"+clipJSONString(clipBuildTime())+"}")
         }
         if(message==":models"){return(clipPublicModelsReply())}
+        if(CORE.startsWith(message,":check-model ")){
+            me string: id <- message.subStr(13)
+            if(!clipSnapshotID(id)){return(clipRequestError("Invalid model upload ID"))}
+            return(clipIsolatedEvaluation("","staged:"+id,false,false))
+        }
         me string: modelName
         if(CORE.startsWith(message,":model ")){
             me int: newline <- findString(message,"\n")
             if(newline<=7){return(clipRequestError("Expected :model <public file ID> followed by a newline and source"))}
             modelName <- message.subStr(7,newline-7)
             trimWS(modelName)
-            if(modelName=="" or !clipPublicModel("public/"+modelName)){return(clipRequestError("Unknown public model"))}
+            if(CORE.startsWith(modelName,"loaded:")){
+                if(!clipSnapshotID(modelName.subStr(7))){return(clipRequestError("Invalid loaded model ID"))}
+            }else if(modelName=="" or CORE.startsWith(modelName,"staged:") or clipModelFile(getAssetsDir(),"public/"+modelName)==""){
+                return(clipRequestError("Unknown public model"))
+            }
             message <- message.subStr(newline+1,message.size()-newline-1)
         }
         me ClipRenderCommand: cmd
