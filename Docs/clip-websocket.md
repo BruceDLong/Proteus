@@ -29,6 +29,11 @@ Send one UTF-8 text message per request. CLIP sends one JSON text message
 back to that connection. Line breaks in source are preserved. Requests on a
 connection receive replies in order.
 
+The listener writes each complete request to `codeDog.log` in its working
+directory before dispatch. Each `CLIP query: ` entry contains the request as a
+single JSON string, including any model selection and escaped line breaks.
+From the checkout, run `tail -F LocalBuild/codeDog.log` to follow the service.
+
 | Message | Reply |
 |---|---|
 | A Proteus infon, e.g. `++(&{*4+2 *3+1} *2+1)` | Evaluation status, printable value and diagnostics. This example returns `*7+4`. |

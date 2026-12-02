@@ -65,8 +65,11 @@ class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
             public.mkdir(parents=True)
             async with serve(CLIP, work) as (first, url, port):
                 async with connect(url, subprotocols=["codedog-request"]) as second:
+                    sent = []
+
                     async def request(message):
                         await first.send(message)
+                        sent.append(message)
                         return await receive(first)
 
                     info = await request(":info")
@@ -79,9 +82,11 @@ class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await request(":models"), {"models": []})
 
                     # Fragmented, larger than the transport receive buffer, then pipelined.
-                    await first.send([" " * 10000 + "++(\n", "*4+2 *3+1)"])
+                    fragments = [" " * 10000 + "++(\n", "*4+2 *3+1)"]
+                    await first.send(fragments)
                     await first.send("_ = 8")
                     await second.send("_ = 9")
+                    sent.extend(["".join(fragments), "_ = 8", "_ = 9"])
                     for ws, value in [(first, "*6+3"), (first, "8"), (second, "9")]:
                         self.assertEqual(await receive(ws), {"status": "complete", "result": value,
                                                               "diagnostics": []})
@@ -105,6 +110,10 @@ class ClipWebSocketTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(broken["status"], "model_error")
                     self.assertTrue(broken["diagnostics"])
                     self.assertEqual((await request(":model outside.pr\n1"))["status"], "error")
+                    log_lines = (work / "codeDog.log").read_text().splitlines()
+                    prefix = "CLIP query: "
+                    queries = [json.loads(line.split(prefix, 1)[1]) for line in log_lines if prefix in line]
+                    self.assertCountEqual(queries, sent)
                     duplicate = await asyncio.create_subprocess_exec(
                         CLIP, "-m", "websocket", "-P", str(port), cwd=work,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
