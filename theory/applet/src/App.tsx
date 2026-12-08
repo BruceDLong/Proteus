@@ -71,7 +71,7 @@ const PALETTE = [
 const STAGES = [
   "Select",
   "Ignore",
-  "Overrun",
+  "Ghosts",
   "Rebase",
 ] as const;
 
@@ -172,31 +172,27 @@ function modeOf(values: number[]): number {
   return bestValue;
 }
 
-// Measure successor links, not traversal neighbours. Every singlet has exactly one
-// successor s(x) = frame[rank(x) + value]. A coset restart ("go forward one singlet")
-// is not a successor link, so it is never measured. Under value 0 every link is a
-// self-link of distance 0, which is how *N+0 (N cosets of one singlet) is told apart
-// from *N+1 (one coset of all singlets) without any special case.
 function parentTransitionMeasures(
   traversal: number[],
   quotientSize: number,
   parentSize: number,
-  value: number,
-  parentBaseline: number[] = range(parentSize),
 ): TransitionMeasure[] {
-  const rank = new Map(parentBaseline.map((item, index) => [item, index]));
-  return traversal.map((from) => {
-    const fromSlot = rank.get(from) ?? 0;
-    const to = parentBaseline[mod(fromSlot + value, parentSize)];
-    const distance = baselineDistance(fromSlot, rank.get(to) ?? 0, parentSize);
-    return {
+  const measures: TransitionMeasure[] = [];
+
+  for (let index = 0; index < traversal.length - 1; index += 1) {
+    const from = traversal[index];
+    const to = traversal[index + 1];
+    const distance = baselineDistance(from, to, parentSize);
+    measures.push({
       from,
       to,
       distance,
       spans: Math.floor(distance / quotientSize),
       residual: distance % quotientSize,
-    };
-  });
+    });
+  }
+
+  return measures;
 }
 
 function selectDivisorItems(
@@ -295,22 +291,6 @@ function ghostBaselineMoves(parentBaseline: number[], targetBase: Array<number |
   return moves;
 }
 
-// No-wrap construction of a child frame. Walk the child's slots in order and place each
-// identity at its first parent-frame position ahead of the previous one. Never wrap back
-// to the start of the parent frame: overrun past the last singlet (slot + N, + 2N, ...)
-// as if there were more singlets. The child frame is the order of these coordinates.
-// This replaces the old Ghosts stage, which built the inherited frame first and moved
-// identities into ghost slots only when it failed to match.
-function overrunFrame(parentBaseline: number[], childSlots: Array<number | null>): number[] {
-  return ghostBaselineMoves(parentBaseline, childSlots)
-    .sort((left, right) => left.ghostSlot - right.ghostSlot)
-    .map((move) => move.item);
-}
-
-function overrunOccurs(moves: GhostMove[]): boolean {
-  return moves.some((move) => move.ghostSlot !== move.sourceSlot);
-}
-
 function selectionOrder(items: number[]): Map<number, number> {
   return new Map(items.map((item, index) => [item, index]));
 }
@@ -362,12 +342,12 @@ function stepLabel(
 
   if (stage === 2) {
     if (!rebaseNeeded) {
-      return "Step 3: No overrun; each selected identity already lies ahead of the previous one";
+      return "Step 3: Ghost slots not needed; the inherited baseline already matches";
     }
-    return "Step 3: Lay selected identities forward along the parent frame; never wrap, overrun past the last singlet as if there were more";
+    return "Step 3: Move selected identities into parent ghost slots";
   }
 
-  return "Step 4: Shrink ignored and overrun slots, then relabel the result";
+  return "Step 4: Shrink ignored and ghost singlets, then relabel the result";
 }
 
 function analyzeCase(
@@ -380,7 +360,7 @@ function analyzeCase(
   const parentBaseline = range(caseSize);
   const parentTraversal = canonicalTraversal(parentBaseline, caseValue);
   const divisorSize = caseSize / caseQuotientSize;
-  const transitionMeasures = parentTransitionMeasures(parentTraversal, caseQuotientSize, caseSize, caseValue);
+  const transitionMeasures = parentTransitionMeasures(parentTraversal, caseQuotientSize, caseSize);
   const divisorStep = modeOf(transitionMeasures.map((measure) => measure.spans));
   const quotientStep = modeOf(transitionMeasures.map((measure) => measure.residual));
   const divisorItems = selectDivisorItems(parentTraversal, divisorSize, casePhase);
@@ -395,12 +375,9 @@ function analyzeCase(
           placeOnUnwrappedLine(quotientItems, quotientStep, caseQuotientSize),
           caseQuotientSize,
         );
-  const childBaseline = overrunFrame(parentBaseline, activeBase);
+  const childBaseline = compactItems(activeBase);
   const generatedItems =
     childBaseline.length === activePeriod ? canonicalTraversal(childBaseline, activeStep) : [];
-  // The child readings come from successor links, so they must recompose the parent value.
-  // The old check regenerated each child from its own step and could not see *N+0 read as 1.
-  const recomposes = divisorStep * caseQuotientSize + quotientStep === caseValue;
 
   return {
     size: caseSize,
@@ -412,7 +389,7 @@ function analyzeCase(
     activeStep,
     selectedItems: activeItems,
     generatedItems,
-    mismatchIndex: recomposes ? firstMismatch(activeItems, generatedItems) : 0,
+    mismatchIndex: firstMismatch(activeItems, generatedItems),
   };
 }
 
@@ -1530,7 +1507,7 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
     const parentTraversal = canonicalTraversal(parentBaseline, activeValue);
     const parentCosets = decomposeCosets(parentBaseline, activeValue);
     const cosetLookup = makeCosetLookup(parentCosets);
-    const transitionMeasures = parentTransitionMeasures(parentTraversal, effectiveQuotientSize, size, activeValue);
+    const transitionMeasures = parentTransitionMeasures(parentTraversal, effectiveQuotientSize, size);
     const divisorStep = modeOf(transitionMeasures.map((measure) => measure.spans));
     const quotientStep = modeOf(transitionMeasures.map((measure) => measure.residual));
     const divisorItems = selectDivisorItems(parentTraversal, divisorSize, activePhase);
@@ -1545,12 +1522,11 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
     const quotientBase = foldedBaseline(quotientPlacements, effectiveQuotientSize);
     const activeBase = mode === "divisor" ? divisorBase : quotientBase;
     const ghostMoves = ghostBaselineMoves(parentBaseline, activeBase);
-    const rebaseNeeded = overrunOccurs(ghostMoves);
-    const childBaseline = overrunFrame(parentBaseline, activeBase);
+    const rebaseNeeded = !baselinesMatch(inheritedBase, activeBase);
+    const childBaseline = compactItems(activeBase);
     const generatedItems =
       childBaseline.length === activePeriod ? canonicalTraversal(childBaseline, activeStep) : [];
-    const recomposes = divisorStep * effectiveQuotientSize + quotientStep === activeValue;
-    const mismatchIndex = recomposes ? firstMismatch(activeItems, generatedItems) : 0;
+    const mismatchIndex = firstMismatch(activeItems, generatedItems);
     const scan = scanCases(size, mode);
 
     return {
