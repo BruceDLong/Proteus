@@ -71,7 +71,7 @@ const PALETTE = [
 const STAGES = [
   "Select",
   "Ignore",
-  "Tick ring",
+  "Overrun",
   "Rebase",
 ] as const;
 
@@ -232,6 +232,39 @@ function selectQuotientItems(
   return items;
 }
 
+function placeOnUnwrappedLine(
+  selectedItems: number[],
+  step: number,
+  period: number,
+): Placement[] {
+  if (period === 0) return [];
+
+  const placements: Placement[] = [];
+  let coord = 0;
+  let startSlot = 0;
+
+  for (const item of selectedItems) {
+    placements.push({ item, coord, slot: mod(coord, period) });
+
+    let nextCoord = coord + step;
+    if (mod(nextCoord, period) === startSlot) {
+      nextCoord += 1;
+      startSlot = mod(nextCoord, period);
+    }
+    coord = nextCoord;
+  }
+
+  return placements;
+}
+
+function foldedBaseline(placements: Placement[], period: number): Array<number | null> {
+  const baseline = Array<number | null>(period).fill(null);
+  for (const placement of placements) {
+    baseline[placement.slot] = placement.item;
+  }
+  return baseline;
+}
+
 function restrictedBaseline(parentBaseline: number[], selectedItems: number[]): number[] {
   const selected = new Set(selectedItems);
   return parentBaseline.filter((item) => selected.has(item));
@@ -241,99 +274,41 @@ function baselinesMatch(sourceBase: number[], targetBase: Array<number | null>):
   return sourceBase.length === targetBase.length && sourceBase.every((item, index) => targetBase[index] === item);
 }
 
-// Answer-free child construction on an integer tick ring.
-// Identity and position are separate. Identities follow the parent's own walk, with its normal
-// "forward one singlet" restarts. Positions follow successor steps on a ring of ticks: every
-// position is scaled by K = child size, a step is D * K ticks (D = parent-frame distance of the
-// child's successor link), and the ring starts at N * K ticks. The ring grows one tick at a time:
-//   - when a coset closes on its origin early (its length does not divide the child size), and
-//   - until two checks on the child alone pass: (1) each coset's return to its origin is a real
-//     successor step that crosses 0, and (2) the crossings counted along the walk equal what the
-//     child's own link spacing implies.
-// The value is the number of the child's crossings of 0. A walk that never crosses 0 is a set of
-// one-singlet cosets and reads 0. Nothing here uses the expected quotient, remainder or frame.
-type TickChild = {
-  items: number[];
-  positions: number[];
-  ring: number;
-  ticksPerSinglet: number;
-  frame: number[];
-  value: number;
-};
+function ghostBaselineMoves(parentBaseline: number[], targetBase: Array<number | null>): GhostMove[] {
+  const sourceSlotByItem = new Map(parentBaseline.map((item, index) => [item, index]));
+  const moves: GhostMove[] = [];
+  let previousGhostSlot = -1;
 
-function tickWalk(count: number, ticks: number, step: number, ring: number): number[] | null {
-  const positions: number[] = [];
-  const used = new Set<number>();
-  let origin = 0;
-  let current = 0;
-  let cosetLength = 0;
-  for (let index = 0; index < count; index += 1) {
-    positions.push(current);
-    used.add(current);
-    cosetLength += 1;
-    if (index === count - 1) break;
-    let next = (current + step) % ring;
-    if (next === origin) {
-      if (count % cosetLength !== 0) return null;
-      next = (origin + ticks) % ring;
-      let guard = 0;
-      while (used.has(next) && guard++ < count + 2) next = (next + ticks) % ring;
-      origin = next;
-      cosetLength = 0;
-    } else if (used.has(next)) {
-      return null;
+  targetBase.forEach((item, targetSlot) => {
+    if (item === null) return;
+
+    const sourceSlot = sourceSlotByItem.get(item) ?? 0;
+    let ghostSlot = sourceSlot;
+    while (ghostSlot <= previousGhostSlot) {
+      ghostSlot += parentBaseline.length;
     }
-    current = next;
-  }
-  return positions;
+
+    moves.push({ item, sourceSlot, ghostSlot, targetSlot });
+    previousGhostSlot = ghostSlot;
+  });
+
+  return moves;
 }
 
-function tickCosets(positions: number[], step: number, ring: number): number[][] {
-  const cosets: number[][] = [[0]];
-  for (let index = 1; index < positions.length; index += 1) {
-    if ((positions[index - 1] + step) % ring === positions[index]) cosets[cosets.length - 1].push(index);
-    else cosets.push([index]);
-  }
-  return cosets;
+// No-wrap construction of a child frame. Walk the child's slots in order and place each
+// identity at its first parent-frame position ahead of the previous one. Never wrap back
+// to the start of the parent frame: overrun past the last singlet (slot + N, + 2N, ...)
+// as if there were more singlets. The child frame is the order of these coordinates.
+// This replaces the old Ghosts stage, which built the inherited frame first and moved
+// identities into ghost slots only when it failed to match.
+function overrunFrame(parentBaseline: number[], childSlots: Array<number | null>): number[] {
+  return ghostBaselineMoves(parentBaseline, childSlots)
+    .sort((left, right) => left.ghostSlot - right.ghostSlot)
+    .map((move) => move.item);
 }
 
-function tickChild(items: number[], successorDistance: number, parentSize: number): TickChild | null {
-  const count = items.length;
-  const ticks = count;
-  const step = successorDistance * ticks;
-  for (let ring = parentSize * ticks; ring <= 4 * parentSize * ticks + 2 * ticks; ring += 1) {
-    const positions = tickWalk(count, ticks, step, ring);
-    if (!positions) continue;
-    let crossings = 0;
-    let closingIsSuccessor = true;
-    for (const coset of tickCosets(positions, step, ring)) {
-      coset.forEach((index, offset) => {
-        const crosses = positions[index] + step >= ring;
-        if (crosses) crossings += 1;
-        if (offset === coset.length - 1 && coset.length > 1 && !crosses) closingIsSuccessor = false;
-      });
-    }
-    if (crossings > 0 && !closingIsSuccessor) continue;
-    if (count > 1 && crossings >= count) continue;
-    const order = positions.map((_, index) => index).sort((left, right) => positions[left] - positions[right]);
-    const rankOf = new Map(order.map((index, rank) => [index, rank]));
-    const expectedRanks = canonicalTraversal(range(count), count === 1 ? 0 : crossings);
-    if (!positions.every((_, index) => rankOf.get(index) === expectedRanks[index])) continue;
-    return {
-      items,
-      positions,
-      ring,
-      ticksPerSinglet: ticks,
-      frame: order.map((index) => items[index]),
-      value: crossings,
-    };
-  }
-  return null;
-}
-
-function tickPlacement(child: TickChild | null): string {
-  if (!child) return "no ring found";
-  return child.items.map((item, index) => `${item}@${child.positions[index]}`).join("  ");
+function overrunOccurs(moves: GhostMove[]): boolean {
+  return moves.some((move) => move.ghostSlot !== move.sourceSlot);
 }
 
 function selectionOrder(items: number[]): Map<number, number> {
@@ -387,12 +362,12 @@ function stepLabel(
 
   if (stage === 2) {
     if (!rebaseNeeded) {
-      return "Step 3: Place identities on the tick ring";
+      return "Step 3: No overrun; each selected identity already lies ahead of the previous one";
     }
-    return "Step 3: Place identities on the tick ring; it grows one tick at a time until the child's crossings of 0 are consistent";
+    return "Step 3: Lay selected identities forward along the parent frame; never wrap, overrun past the last singlet as if there were more";
   }
 
-  return "Step 4: Order identities by tick position and read the value from the child's crossings of 0";
+  return "Step 4: Shrink ignored and overrun slots, then relabel the result";
 }
 
 function analyzeCase(
@@ -412,18 +387,20 @@ function analyzeCase(
   const quotientItems = selectQuotientItems(parentTraversal, divisorSize, caseQuotientSize, casePhase);
   const activeItems = caseMode === "divisor" ? divisorItems : quotientItems;
   const activePeriod = caseMode === "divisor" ? divisorSize : caseQuotientSize;
-  const measuredStep = caseMode === "divisor" ? divisorStep : quotientStep;
-  // Construction: the tick ring sees only the child's identities and its successor distance.
-  const successorDistance = caseMode === "divisor" ? caseValue : mod(divisorSize * caseValue, caseSize);
-  const child = tickChild(activeItems, successorDistance, caseSize);
-  const activeStep = child ? child.value : -1;
-  const childBaseline = child ? child.frame : [];
+  const activeStep = caseMode === "divisor" ? divisorStep : quotientStep;
+  const activeBase =
+    caseMode === "divisor"
+      ? foldedBaseline(placeOnUnwrappedLine(divisorItems, divisorStep, divisorSize), divisorSize)
+      : foldedBaseline(
+          placeOnUnwrappedLine(quotientItems, quotientStep, caseQuotientSize),
+          caseQuotientSize,
+        );
+  const childBaseline = overrunFrame(parentBaseline, activeBase);
   const generatedItems =
     childBaseline.length === activePeriod ? canonicalTraversal(childBaseline, activeStep) : [];
-  // Verification only: the successor-link measurement must recompose the parent value, and the
-  // child's crossing count must agree with it. The old check could not see *N+0 read as 1.
-  const recomposes =
-    divisorStep * caseQuotientSize + quotientStep === caseValue && activeStep === measuredStep;
+  // The child readings come from successor links, so they must recompose the parent value.
+  // The old check regenerated each child from its own step and could not see *N+0 read as 1.
+  const recomposes = divisorStep * caseQuotientSize + quotientStep === caseValue;
 
   return {
     size: caseSize,
@@ -1560,23 +1537,19 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
     const quotientItems = selectQuotientItems(parentTraversal, divisorSize, effectiveQuotientSize, activePhase);
     const activeItems = mode === "divisor" ? divisorItems : quotientItems;
     const activePeriod = mode === "divisor" ? divisorSize : effectiveQuotientSize;
+    const activeStep = mode === "divisor" ? divisorStep : quotientStep;
     const inheritedBase = restrictedBaseline(parentBaseline, activeItems);
-    // Construction: both children are built on their own tick rings, from identities and
-    // successor distances only. The measured steps above are kept for verification.
-    const divisorChild = tickChild(divisorItems, activeValue, size);
-    const quotientChild = tickChild(quotientItems, mod(divisorSize * activeValue, size), size);
-    const activeChild = mode === "divisor" ? divisorChild : quotientChild;
-    const activeStep = activeChild ? activeChild.value : -1;
-    const activeBase = activeChild ? activeChild.frame : [];
-    const ghostMoves: GhostMove[] = [];
-    const rebaseNeeded = true;
-    const childBaseline = activeBase;
+    const divisorPlacements = placeOnUnwrappedLine(divisorItems, divisorStep, divisorSize);
+    const quotientPlacements = placeOnUnwrappedLine(quotientItems, quotientStep, effectiveQuotientSize);
+    const divisorBase = foldedBaseline(divisorPlacements, divisorSize);
+    const quotientBase = foldedBaseline(quotientPlacements, effectiveQuotientSize);
+    const activeBase = mode === "divisor" ? divisorBase : quotientBase;
+    const ghostMoves = ghostBaselineMoves(parentBaseline, activeBase);
+    const rebaseNeeded = overrunOccurs(ghostMoves);
+    const childBaseline = overrunFrame(parentBaseline, activeBase);
     const generatedItems =
       childBaseline.length === activePeriod ? canonicalTraversal(childBaseline, activeStep) : [];
-    const recomposes =
-      divisorStep * effectiveQuotientSize + quotientStep === activeValue &&
-      divisorChild?.value === divisorStep &&
-      quotientChild?.value === quotientStep;
+    const recomposes = divisorStep * effectiveQuotientSize + quotientStep === activeValue;
     const mismatchIndex = recomposes ? firstMismatch(activeItems, generatedItems) : 0;
     const scan = scanCases(size, mode);
 
@@ -1595,9 +1568,6 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
       quotientStep,
       inheritedBase,
       activeBase,
-      activeChild,
-      divisorTickStep: divisorChild ? divisorChild.value : -1,
-      quotientTickStep: quotientChild ? quotientChild.value : -1,
       ghostMoves,
       rebaseNeeded,
       generatedItems,
@@ -1626,17 +1596,7 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
   const selectedOrder = selectionOrder(displayedItems);
   const fadeUnselected = focus !== "parent" && stage >= 1;
   const selectionActive = focus !== "parent" && stage === 0;
-  const tick = model.activeChild;
-  const tickText = tick
-    ? `${tick.ring} ticks (${tick.ticksPerSinglet} per singlet, started at ${size * tick.ticksPerSinglet}): ${tickPlacement(tick)}`
-    : "no ring found";
-  const baseStepText = stepLabel(focus, stage, model.divisorSize, effectiveQuotientSize, activePhase, model.rebaseNeeded);
-  const stepText =
-    focus !== "parent" && stage === GHOST_STAGE
-      ? `${baseStepText}. Ring of ${tickText}`
-      : focus !== "parent" && stage === REBASE_STAGE && tick
-        ? `${baseStepText}: ${tick.value} crossings, frame [${tick.frame.join(" ")}]`
-        : baseStepText;
+  const stepText = stepLabel(focus, stage, model.divisorSize, effectiveQuotientSize, activePhase, model.rebaseNeeded);
   const passed = focus === "parent" || model.mismatchIndex === -1;
   const activeResult = focus === "parent" ? `*${size}+${activeValue}` : `*${model.activePeriod}+${model.activeStep}`;
   const statusText =
@@ -1648,8 +1608,8 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
         <div>
           <h1>Proteus Infon Decomposer</h1>
           <div className="signature">
-            *{size}+{activeValue} = *{model.divisorSize}+{model.divisorTickStep} x *{effectiveQuotientSize}+
-            {model.quotientTickStep}
+            *{size}+{activeValue} = *{model.divisorSize}+{model.divisorStep} x *{effectiveQuotientSize}+
+            {model.quotientStep}
           </div>
         </div>
         <div className="headerActions">
@@ -1746,7 +1706,7 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
             active={focus === "parent" || stage <= REBASE_STAGE}
             cosetLookup={model.cosetLookup}
             divisorSize={model.divisorSize}
-            divisorStep={model.divisorTickStep}
+            divisorStep={model.divisorStep}
             fadeUnselected={fadeUnselected}
             focus={focus}
             ghostActive={focus !== "parent" && stage === GHOST_STAGE && model.rebaseNeeded}
@@ -1755,7 +1715,7 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
             parentBaseline={model.parentBaseline}
             parentTraversal={model.parentTraversal}
             quotientSize={effectiveQuotientSize}
-            quotientStep={model.quotientTickStep}
+            quotientStep={model.quotientStep}
             rebaseActive={focus !== "parent" && stage === REBASE_STAGE}
             selectedOrder={selectedOrder}
             selectedSet={displayedSet}
@@ -1801,12 +1761,6 @@ function MultiplicativeDecomposer({ onModeChange }: { onModeChange: (mode: Decom
               <span>Status</span>
               <strong>{statusText}</strong>
             </div>
-            {focus !== "parent" && (
-              <div>
-                <span>Tick ring</span>
-                <strong>{tickText}</strong>
-              </div>
-            )}
           </section>
 
           {focus !== "parent" && (
